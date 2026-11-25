@@ -127,6 +127,7 @@ from .kelt import target_kelt
 from .ogle import target_ogle
 from .ngts import target_ngts
 from .atlas import target_atlas
+from .catch import target_catch
 from .vista import target_vista
 from .nsc import target_nsc
 from .skymapper import target_skymapper
