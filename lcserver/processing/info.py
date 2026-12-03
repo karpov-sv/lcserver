@@ -1,7 +1,7 @@
 """Target info acquisition module.
 
 Resolves target coordinates and fetches catalog photometry from SIMBAD,
-Gaia DR3, Pan-STARRS DR2, and other catalogs.
+Gaia DR3 and DR4, Pan-STARRS DR2, and other catalogs.
 """
 
 import os
@@ -113,6 +113,54 @@ DUST_FILTERS = [
 # Astronomical unit in km divided by the Julian year in seconds: turns a proper
 # motion in arcsec per year at a distance in parsecs into km/s
 PM_TO_KMS = 4.740470446
+
+# Gaia DR4, not on VizieR yet, so asked of the mission archive's TAP service,
+# and of the mirror at AIP where the archive does not answer. The cone is
+# searched by the archive's own index and the astrophysical parameters asked
+# for separately by source_id: the two joined in one query run past the
+# archive's time limit.
+GAIA_DR4_TAP_SERVERS = ['https://gea.esac.esa.int/tap-server/tap/sync',
+                        'https://gaia.aip.de/tap/sync']
+GAIA_DR4_TIMEOUT = (10, 120)
+GAIA_DR4_SR = 5.0
+
+# DR4 positions are at J2017.5 where the target's are at J2000, so the match
+# is made at J2000, each source carried back by its own proper motion. The
+# cone it is searched in must be wide enough to hold the star at J2017.5:
+# GAIA_DR4_CONE covers anything moving up to three arcsec a year, and a star
+# DR3 says moves faster widens it further.
+GAIA_DR4_EPOCH = 2017.5
+GAIA_DR4_CONE = 60.0
+
+GAIA_DR4_COLUMNS = [
+    'source_id', 'ra', 'dec', 'ref_epoch', 'parallax', 'parallax_error',
+    'pmra', 'pmra_error', 'pmdec', 'pmdec_error', 'ruwe',
+    'phot_g_mean_mag', 'phot_g_mean_flux_over_error',
+    'phot_bp_mean_mag', 'phot_bp_mean_flux_over_error',
+    'phot_rp_mean_mag', 'phot_rp_mean_flux_over_error', 'bp_rp',
+    'radial_velocity', 'radial_velocity_error', 'vbroad',
+    'phot_variable_flag', 'phot_variable_best_class',
+]
+
+# The modules' answers, by the config key the DR3 sections keep them under -
+# so that DR4 takes their place wherever it has one, and DR3 stands where it
+# has not. GSP-Spec is taken calibrated, which DR4 publishes and DR3 did not.
+GAIA_DR4_PARAMS = [
+    ('x', 'teff_gspphot', 'gaia_teff', 'GSP-Phot Teff', '%.0f', ' K'),
+    ('x', 'logg_gspphot', 'gaia_logg', 'GSP-Phot log g', '%.2f', ''),
+    ('x', 'mh_gspphot', 'gaia_feh', 'GSP-Phot [M/H]', '%+.2f', ''),
+    ('x', 'azero_gspphot', 'gaia_A0', 'GSP-Phot A0 (551 nm)', '%.3f', ' mag'),
+    ('x', 'ag_gspphot', 'gaia_AG', 'GSP-Phot A(G)', '%.3f', ' mag'),
+    ('h', 'teff_esphs', 'gaia_teff_esphs', 'ESP-HS Teff', '%.0f', ' K'),
+    ('h', 'logg_esphs', 'gaia_logg_esphs', 'ESP-HS log g', '%.2f', ''),
+    ('h', 'azero_esphs', 'gaia_a0_esphs', 'ESP-HS A0', '%.3f', ' mag'),
+    ('h', 'vsini_esphs', 'gaia_vsini', 'ESP-HS v sin i', '%.0f', ' km/s'),
+    ('r', 'teff_gspspec_calib', 'gaia_teff_gspspec', 'GSP-Spec Teff', '%.0f', ' K'),
+    ('r', 'logg_gspspec_calib', 'gaia_logg_gspspec', 'GSP-Spec log g', '%.2f', ''),
+    ('r', 'mh_gspspec_calib', 'gaia_feh_gspspec', 'GSP-Spec [M/H]', '%+.2f', ''),
+    ('x', 'teff_espucd', 'gaia_teff_ucd', 'ESP-UCD Teff', '%.0f', ' K'),
+    ('x', 'age_flame', 'gaia_age', 'FLAME age', '%.2f', ' Gyr'),
+]
 
 # The band the extinction law is anchored at when Gaia's A0 is scaled onto the
 # others. A0 is monochromatic at 541.4 nm, which is V to well within the
@@ -330,6 +378,28 @@ def _xp_coefficients(source_id, log=None):
 
     return cds.ask(GAIA_XP_COEFFICIENT_SERVERS, call, 'Gaia DR3 XP coefficients',
                    log=log, key='gaiadr3_xp_continuous')
+
+
+def _gaia_dr4_query(query, what, log=None, key=None):
+    """The table a Gaia DR4 ADQL query returns, from the first server of
+    GAIA_DR4_TAP_SERVERS to answer it."""
+    def call(server):
+        res = requests.post(server, timeout=GAIA_DR4_TIMEOUT, data={
+            'REQUEST': 'doQuery', 'LANG': 'ADQL', 'FORMAT': 'votable',
+            'QUERY': query})
+        res.raise_for_status()
+
+        # A refused or timed out query is a VOTable too, which would read as
+        # no rows; and a server down for maintenance may answer with a page
+        # of HTML, which is not an answer either
+        if b'QUERY_STATUS" value="ERROR"' in res.content:
+            raise cds.Refused("the query was refused")
+        if b'<VOTABLE' not in res.content[:2000]:
+            raise cds.Refused("the reply is not a VOTable")
+
+        return Table.read(BytesIO(res.content), format='votable')
+
+    return cds.ask(GAIA_DR4_TAP_SERVERS, call, what, log=log, key=key)
 
 
 def _xp_sampled(row, source_id):
@@ -584,12 +654,14 @@ DUST_3D_MAPS = [
         "Not an archive of its own but the step that asks several: SIMBAD "
         "for what the target is called and where it is, the AAVSO VSX for "
         "whether it is a known variable and of what kind, VizieR for "
-        "catalogue photometry, and Gaia DR3 for parallax, proper motion and "
-        "its XP and RVS spectra."),
+        "catalogue photometry, Gaia DR4 for parallax, proper motion and the "
+        "astrophysical parameters, and Gaia DR3 for whatever DR4 lacks and "
+        "for the XP and RVS spectra."),
     about_links=[
         ('SIMBAD', 'https://simbad.cds.unistra.fr/simbad/'),
         ('AAVSO VSX', 'https://vsx.aavso.org/'),
         ('VizieR', 'https://vizier.cds.unistra.fr/'),
+        ('Gaia archive', 'https://gea.esac.esa.int/archive/'),
     ],
     # Not a source itself - it resolves what every source queries by
     kind=KIND_ALWAYS,
@@ -1400,6 +1472,200 @@ def target_info(config, basepath=None, verbose=True, show=False):
                 f"  (fitted for every source - not a detection by itself)")
             config['gaia_msc_teff1'] = teff1
             config['gaia_msc_teff2'] = teff2
+
+    # Gaia DR4
+    #
+    # The 66 months of the whole nominal mission against DR3's 34: better
+    # astrometry and photometry, and every module of the astrophysical
+    # parameters run again. Where DR4 has an answer it replaces DR3's in the
+    # config, which is what the sections below and the other steps read; where
+    # it has none, DR3's stands. The spectra above, the epoch photometry and
+    # the Bailer-Jones distances stay DR3, as does gaia_source, which they are
+    # looked up by: a DR4 source_id is not always DR3's, and is kept apart
+    # under gaia_dr4_source.
+    log("\n---- Gaia DR4 ----\n")
+
+    def _dr4(key, value, label, fmt, unit='', span=''):
+        """Keep a DR4 value under a DR3 key, saying what DR3 had there."""
+        old = config.get(key)
+        was = (f"  (DR3: {fmt % old})"
+               if isinstance(old, (int, float, np.number)) else '')
+        log(f"{label} = {fmt % value}{span}{unit}{was}")
+        config[key] = value
+
+    # How far a moving star travels between J2000 and DR4's epoch
+    pm3 = np.hypot(config.get('gaia_pmra') or 0, config.get('gaia_pmdec') or 0)
+    sr = max(GAIA_DR4_CONE, GAIA_DR4_SR + pm3 * 1e-3 * (GAIA_DR4_EPOCH - 2000))
+
+    cache_name = f"gaiadr4_phot_{ra:.4f}_{dec:.4f}.vot"
+
+    with cached_votable_query(cache_name, basepath, log, 'Gaia DR4 catalogue',
+                              refresh=refresh_cache) as cache:
+        if not cache.hit:
+            try:
+                cat4 = _gaia_dr4_query(
+                    f"SELECT {', '.join(GAIA_DR4_COLUMNS)} "
+                    "FROM gaiadr4.gaia_source WHERE 1 = CONTAINS("
+                    "POINT('ICRS', ra, dec), "
+                    f"CIRCLE('ICRS', {ra:.7f}, {dec:.7f}, {sr / 3600:.7f}))",
+                    'Gaia DR4 catalogue', log=log, key='gaiadr4.gaia_source')
+                if cat4 is not None and len(cat4):
+                    cache.save(cat4)
+                else:
+                    cache.save_empty()
+                    cat4 = None
+            except Exception as e:
+                log(f"Error: could not query Gaia DR4: {e}")
+                cat4 = None
+        else:
+            cat4 = cache.data
+
+    # The archive spells some columns in capitals - SOURCE_ID - and the mirror
+    # need not spell them the same way
+    if cat4:
+        cat4.rename_columns(cat4.colnames, [_.lower() for _ in cat4.colnames])
+
+    star4 = None
+
+    if cat4:
+        # Back to J2000, where the target's coordinates are, before the
+        # nearest is taken
+        dt = np.asarray(cat4['ref_epoch'], dtype=float) - 2000
+        pmra4, pmdec4 = [np.nan_to_num(np.ma.filled(
+            np.ma.asarray(cat4[key], dtype=float), 0.0)) for key in ('pmra', 'pmdec')]
+        dec0 = np.asarray(cat4['dec'], dtype=float) - pmdec4 * dt / 3.6e6
+        ra0 = (np.asarray(cat4['ra'], dtype=float)
+               - pmra4 * dt / 3.6e6 / np.cos(np.deg2rad(dec0)))
+        r = SkyCoord(ra0, dec0, unit='deg').separation(
+            SkyCoord(ra, dec, unit='deg')).arcsec
+
+        if np.min(r) <= GAIA_DR4_SR:
+            star4 = cat4[int(np.argmin(r))]
+            log(f"Gaia DR4 {int(star4['source_id'])} at {np.min(r):.2f} arcsec")
+        else:
+            log(f"No Gaia DR4 source within {GAIA_DR4_SR:.0f} arcsec")
+
+    if star4 is not None:
+        config['gaia_dr4_source'] = int(star4['source_id'])
+
+        for fn in ['g', 'bp', 'rp']:
+            mag = _number(star4, f'phot_{fn}_mean_mag')
+            snr = _number(star4, f'phot_{fn}_mean_flux_over_error')
+            if mag is not None:
+                err = f" +/- {1.0857 / snr:.3f}" if snr else ''
+                log(f"{fn.upper()} = {mag:.3f}{err}")
+
+        value = _number(star4, 'bp_rp')
+        if value is not None:
+            _dr4('BP_minus_RP', value, '(BP - RP)', '%.3f')
+
+        plx = _number(star4, 'parallax')
+        if plx is not None:
+            err = _number(star4, 'parallax_error')
+            log(f"Parallax = {plx:.4f}" + (f" +/- {err:.4f}" if err else '') + " mas")
+            config['gaia_dr4_parallax'] = plx
+            if err is not None:
+                config['gaia_dr4_parallax_error'] = err
+
+        for key, name, label, fmt, unit in [
+                ('pmra', 'gaia_pmra', 'pmRA*', '%+.3f', ' mas/yr'),
+                ('pmdec', 'gaia_pmdec', 'pmDE', '%+.3f', ' mas/yr'),
+                ('radial_velocity', 'gaia_rv', 'RV', '%+.2f', ' km/s'),
+                ('ruwe', 'gaia_ruwe', 'RUWE', '%.2f', ''),
+                ('vbroad', 'gaia_vbroad', 'Line broadening', '%.0f', ' km/s')]:
+            value = _number(star4, key)
+            if value is not None:
+                _dr4(name, value, label, fmt, unit)
+
+        flag = _text(star4, 'phot_variable_flag')
+        if flag:
+            config['gaia_varflag'] = flag
+        varclass = _text(star4, 'phot_variable_best_class')
+        if varclass:
+            log(f"Variability class = {varclass}")
+            config['gaia_dr4_varclass'] = varclass
+
+        # The astrophysical parameters, by the source just found
+        cache_name = f"gaiadr4_params_{ra:.4f}_{dec:.4f}.vot"
+        source4 = config['gaia_dr4_source']
+
+        with cached_votable_query(cache_name, basepath, log,
+                                  'Gaia DR4 astrophysical parameters',
+                                  refresh=refresh_cache) as cache:
+            if not cache.hit:
+                try:
+                    columns = []
+                    for alias, col, *_ in GAIA_DR4_PARAMS:
+                        columns.append(f"{alias}.{col}")
+                        if alias in ('x', 'r') and col != 'teff_espucd':
+                            # The interval each is quoted with
+                            lower = (col.replace('_calib', '_lower_calib')
+                                     if col.endswith('_calib') else col + '_lower')
+                            columns += [f"{alias}.{lower}",
+                                        f"{alias}.{lower.replace('_lower', '_upper')}"]
+                    columns += ['x.spectraltype_espels', 'e.classlabel_espels']
+
+                    params4 = _gaia_dr4_query(
+                        f"SELECT {', '.join(columns)} "
+                        "FROM gaiadr4.gaia_source AS g "
+                        "LEFT OUTER JOIN gaiadr4.ap_xp AS x ON x.source_id = g.source_id "
+                        "LEFT OUTER JOIN gaiadr4.ap_hot AS h ON h.source_id = g.source_id "
+                        "LEFT OUTER JOIN gaiadr4.ap_rvs AS r ON r.source_id = g.source_id "
+                        "LEFT OUTER JOIN gaiadr4.ap_emission AS e ON e.source_id = g.source_id "
+                        f"WHERE g.source_id = {source4}",
+                        'Gaia DR4 astrophysical parameters', log=log,
+                        key='gaiadr4.ap')
+                    if params4 is not None and len(params4):
+                        cache.save(params4)
+                    else:
+                        cache.save_empty()
+                        params4 = None
+                except Exception as e:
+                    log(f"Error: could not query the Gaia DR4 astrophysical "
+                        f"parameters: {e}")
+                    params4 = None
+            else:
+                params4 = cache.data
+
+        if params4:
+            params4.rename_columns(params4.colnames,
+                                   [_.lower() for _ in params4.colnames])
+            p4 = params4[0]
+
+            for alias, col, name, label, fmt, unit in GAIA_DR4_PARAMS:
+                value = _number(p4, col)
+                if value is None:
+                    continue
+
+                lower = (col.replace('_calib', '_lower_calib')
+                         if col.endswith('_calib') else col + '_lower')
+                lo = _number(p4, lower)
+                hi = _number(p4, lower.replace('_lower', '_upper'))
+                span = (f" [{fmt % lo} ... {fmt % hi}]"
+                        if lo is not None and hi is not None else '')
+
+                _dr4(name, value, label, fmt, unit, span)
+
+                if span:
+                    # Bounds kept as the DR3 sections keep them, for GSP-Phot
+                    if name in ('gaia_teff', 'gaia_logg', 'gaia_feh'):
+                        config[name + '_lo'] = lo
+                        config[name + '_hi'] = hi
+                elif name in ('gaia_teff', 'gaia_logg', 'gaia_feh'):
+                    # DR3's interval belongs to DR3's value, not this one
+                    config.pop(name + '_lo', None)
+                    config.pop(name + '_hi', None)
+
+            for col, name, label in [
+                    ('classlabel_espels', 'gaia_els_class', 'ESP-ELS class'),
+                    ('spectraltype_espels', 'gaia_els_type', 'ESP-ELS spectral type')]:
+                value = _text(p4, col)
+                if value:
+                    log(f"{label} = {value}")
+                    config[name] = value
+
+    elif cat4 is None:
+        log("Nothing from Gaia DR4 - DR3 values are used throughout")
 
     # What the numbers above are worth. RUWE is the astrometric fit quality:
     # above about 1.4 the single-star astrometric solution did not work, which
