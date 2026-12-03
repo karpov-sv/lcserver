@@ -829,6 +829,8 @@ CACHE_PREFIXES = {
     'simbad_': 'info',
     'gaiadr3_phot_': 'info',
     'gaiadr3_dist_': 'info',
+    'gaiadr3_params_': 'info',
+    'gaiadr4_': 'info',
     'gaiadr3syn_': 'info',
     'ps1_': 'info',
     'dust_': 'info',

@@ -316,7 +316,6 @@ reddening its colour diagrams are read against, which
 - `astroquery`: SIMBAD and Vizier queries
 - `ztfquery`: ZTF survey API
 - `lightkurve`: TESS data access
-- `skypatrol`: DASCH/APPLAUSE access
 - `george`: Gaussian Process smoothing
 - `scipy`: Scientific computing
 
