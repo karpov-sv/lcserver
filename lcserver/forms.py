@@ -74,9 +74,9 @@ class TargetsActionsForm(forms.Form):
 
 
 # Sources that hit an external service and keep the reply under cache/, so a
-# new one is offered the switch without having to be listed here. Combined only
-# reads files already on disk, so it has nothing to refresh.
-NOT_CACHED_SOURCES = {'combined'}
+# new one is offered the switch without having to be listed here. Combined and
+# the uploads only read files already on disk, so they have nothing to refresh.
+NOT_CACHED_SOURCES = {'combined', 'uploads'}
 
 CACHED_SOURCES = {sid for sid, cfg in surveys.SURVEY_SOURCES.items()
                   if cfg.get('processing_function') and sid not in NOT_CACHED_SOURCES}
