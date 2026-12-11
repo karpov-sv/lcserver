@@ -6,6 +6,7 @@ from various astronomical surveys.
 The module is organized into separate files:
 - utils.py: Common utilities (cleanup_paths, print_to_file, etc.)
 - info.py: Target info acquisition (coordinates, catalog photometry)
+- gaia.py: Gaia DR4 and DR3 XP and RVS spectra and epoch photometry
 - ztf.py: ZTF lightcurve acquisition
 - asas.py: ASAS-SN lightcurve acquisition
 - tess.py: TESS lightcurve acquisition
@@ -109,6 +110,7 @@ from .utils import (
 
 # Import all processing functions
 from .info import target_info
+from .gaia import target_gaia
 from .ztf import target_ztf, gaussian_smoothing
 from .asas import target_asas
 from .mmt9 import target_mmt9

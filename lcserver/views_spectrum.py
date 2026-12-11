@@ -114,7 +114,7 @@ def is_calibrated(path):
 def fit_dataset(source_id, path):
     """The SED fit's name for the dataset a spectrum file is, or None.
 
-    The ones a fit can scale: Gaia XP, which the info step writes beside much
+    The ones a fit can scale: Gaia XP, which the Gaia step writes beside much
     else, and every file of the SPHEREx and IUE steps.
     """
     if os.path.basename(path).startswith('gaia_xp'):

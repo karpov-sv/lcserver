@@ -1,7 +1,8 @@
 """Target info acquisition module.
 
 Resolves target coordinates and fetches catalog photometry from SIMBAD,
-Gaia DR3 and DR4, Pan-STARRS DR2, and other catalogs.
+Gaia DR3 and DR4, Pan-STARRS DR2, and other catalogs. The Gaia spectra and
+epoch photometry are fetched by the Gaia step, in gaia.py.
 """
 
 import os
@@ -23,68 +24,13 @@ from stdpipe import catalogs, resolve, plots
 
 from ..surveys import survey_source, get_all_output_files, KIND_ALWAYS
 from . import cds, references, vizier
-from .utils import (cleanup_paths, cached_votable_query, write_spectrum,
+from .utils import (cleanup_paths, cached_votable_query,
                     log_bands, log_conversion, assumed_color, plot_with_errors,
-                    r_to_g, R_TO_G_FORMULA,
-                    gaia_g_to_g, GAIA_G_TO_G_FORMULA, GAIA_G_TO_G_RANGE,
-                    GAIA_G_TO_G_SIGMA)
+                    r_to_g, R_TO_G_FORMULA)
 
 
-# Gaia timestamps are barycentric JD in TCB, counted from 2010-01-01
-GAIA_MJD0 = 2455197.5 - 2400000.5
-
-# Cone radius for the epoch photometry, in arcsec
-GAIA_EPPHOT_SR = 5.0
-
-# The sampled XP spectra, as Vizier serves them, and the radius to look in
-GAIA_XP_CATALOGUE = 'I/355/xpsample'
-GAIA_XP_SR = 5.0
-
-# Vizier serves the XP spectra in W/nm/m2 against wavelengths in nm, where
-# every spectrum here is written in erg/s/cm2/A against Angstrom. A watt is
-# 1e7 erg/s, a square metre 1e4 cm2 and a nanometre 10 Angstrom, so the flux
-# is a hundred times what the catalogue says.
-GAIA_XP_TO_CGS = 100.0
-GAIA_XP_TO_ANGSTROM = 10.0
-
-# Where the sampled spectrum was not published - most sources, as it was for
-# some 34 million of the 220 million with XP coefficients - it is sampled here
-# from the coefficients, as the archive sampled its own. Two services hold
-# them: the TAP service at AIP, which mirrors the release table, and the
-# mission archive's DataLink. They agree value for value, and the spectrum
-# sampled from them without truncation is the archive's sampled one to the
-# float32 precision it is stored at.
-GAIA_XP_COEFFICIENT_SERVERS = ['https://gaia.aip.de/tap/sync',
-                               'https://gea.esac.esa.int/data-server/data']
-GAIA_XP_TIMEOUT = (10, 60)
-
-# The wavelengths, in nm, the archive's sampled spectra are given at
-GAIA_XP_SAMPLING = np.arange(336, 1021, 2)
-
-# The RVS mean spectra, as Vizier serves them, and the radius to look in.
-#
-# Gaia's third instrument, a narrow window around the calcium triplet that the
-# radial velocities are measured from. It complements the XP spectra above
-# rather than repeating them: those cover the whole optical at a resolving
-# power of a few tens, which is a colour rather than a spectrum, where this
-# covers 24 nm at eleven and a half thousand, and lines are lines.
-#
-# Published for about a million of the brightest stars, against 220 million
-# with an XP spectrum, which is why both are asked for only when the
-# catalogue row says they exist.
-GAIA_RVS_CATALOGUE = 'I/355/rvsmean'
-GAIA_RVS_SR = 5.0
-
-# Nanometres as Vizier serves them, into the Angstrom every spectrum here is
-# written in. The flux is not converted at all: the mission publishes these
-# divided by their own continuum, so there is no flux scale to put them on.
-GAIA_RVS_TO_ANGSTROM = 10.0
-
-# The calcium triplet, in nm, which is why the window is where it is
-GAIA_RVS_CA_TRIPLET = (849.8, 854.2, 866.2)
-
-# AAVSO VSX, the variable star index, and the radius to look in. Wider than the
-# cones above: many VSX positions come from surveys with coarse astrometry, or
+# AAVSO VSX, the variable star index, and the radius to look in. Wider than a
+# Gaia cone: many VSX positions come from surveys with coarse astrometry, or
 # from discovery papers a century old.
 VSX_CATALOGUE = 'B/vsx/vsx'
 VSX_SR = 10.0
@@ -190,17 +136,10 @@ BAYESTAR_INDEX_CHUNK = 500000
 # How many distances the profiles through the maps are drawn at
 EDENHOFER_POINTS = 256
 
-# Per band: name, and the columns holding its time, magnitude, flux, flux error
-# and the flag raised when the variability analysis rejected the measurement
-GAIA_EPPHOT_BANDS = [
-    ('G',  'TimeG',  'Gmag',  'FG',  'e_FG',  'GrVFlag'),
-    ('BP', 'TimeBP', 'BPmag', 'FBP', 'e_FBP', 'BPrVFlag'),
-    ('RP', 'TimeRP', 'RPmag', 'FRP', 'e_FRP', 'RPrVFlag'),
-]
-
 # What each band of the two epoch photometries is drawn in. Read both by the
-# plots below and by the registry entries at the foot of this module, so that
-# a band is the same colour wherever it is looked at.
+# plots below and by the registry entries - Pan-STARRS's at the foot of this
+# module, Gaia's in gaia.py - so that a band is the same colour wherever it is
+# looked at.
 PS1_COLOURS = [('g', '#2ca02c'), ('r', '#d62728'), ('i', '#9467bd'),
                ('z', '#8c564b'), ('y', '#7f7f7f')]
 GAIA_COLOURS = [('G', '#333333'), ('BP', '#1f77b4'), ('RP', '#d62728')]
@@ -221,12 +160,13 @@ PS1_SATURATION_MAG = 13.5
 def _plot_epoch_photometry(table, colours, path, title, show=False):
     """A look at the epoch photometry this step picked up along the way.
 
-    Diagnostic rather than a data product. Pan-STARRS and Gaia both publish a
-    light curve for a star this step is only asking about its brightness, and
-    until now the only sign of what those held was a count of points in the
-    log - a run of measurements that never varied and one with a night's
-    outburst in it read exactly alike. The two are still not surveys of their
-    own, so this is one small panel each rather than a section.
+    Diagnostic rather than a data product. Pan-STARRS publishes a light curve
+    for a star this step is only asking about its brightness, and until now
+    the only sign of what it held was a count of points in the log - a run of
+    measurements that never varied and one with a night's outburst in it read
+    exactly alike. It is still not a survey of its own, so this is one small
+    panel rather than a section. The Gaia step draws its light curve with it
+    too.
 
     Each band as measured, in the colour the viewer draws it in; the converted
     bands are left out, having nothing to say about the data that was fetched.
@@ -348,38 +288,6 @@ def _vsx_magnitude(row, key):
     return f"{text} {band}" if band else text
 
 
-def _xp_coefficients(source_id, log=None):
-    """The XP coefficients of one Gaia DR3 source, as a table row, or None
-    where the service asked has none."""
-    def call(server):
-        if 'gaia.aip.de' in server:
-            res = requests.post(server, timeout=GAIA_XP_TIMEOUT, data={
-                'REQUEST': 'doQuery', 'LANG': 'ADQL', 'FORMAT': 'votable',
-                'QUERY': "SELECT * FROM gaiadr3.xp_continuous_mean_spectrum "
-                         f"WHERE source_id = {int(source_id)}"})
-        else:
-            res = requests.get(server, timeout=GAIA_XP_TIMEOUT, params={
-                'RETRIEVAL_TYPE': 'XP_CONTINUOUS', 'ID': int(source_id),
-                'RELEASE': 'Gaia DR3', 'FORMAT': 'votable',
-                'DATA_STRUCTURE': 'DATAMODEL_GAIA'})
-        res.raise_for_status()
-
-        # A refused query is a VOTable too, which would read as no rows
-        if b'QUERY_STATUS" value="ERROR"' in res.content:
-            raise cds.Refused("the query was refused")
-
-        # The DataLink answers a source it has nothing for with an empty body
-        if not res.content.strip():
-            return None
-
-        table = Table.read(BytesIO(res.content), format='votable')
-
-        return table[0] if len(table) else None
-
-    return cds.ask(GAIA_XP_COEFFICIENT_SERVERS, call, 'Gaia DR3 XP coefficients',
-                   log=log, key='gaiadr3_xp_continuous')
-
-
 def _gaia_dr4_query(query, what, log=None, key=None):
     """The table a Gaia DR4 ADQL query returns, from the first server of
     GAIA_DR4_TAP_SERVERS to answer it."""
@@ -400,47 +308,6 @@ def _gaia_dr4_query(query, what, log=None, key=None):
         return Table.read(BytesIO(res.content), format='votable')
 
     return cds.ask(GAIA_DR4_TAP_SERVERS, call, what, log=log, key=key)
-
-
-def _xp_sampled(row, source_id):
-    """The spectrum the XP coefficients describe, at the archive's sampling.
-
-    Without truncation, which the archive's sampled spectra did not use either:
-    the higher-order coefficients carry little signal, but leaving them out
-    gives a different spectrum from the published one.
-    """
-    import contextlib
-    import pandas as pd
-    import matplotlib
-
-    # GaiaXPy turns on LaTeX for all text when imported, and every plot drawn
-    # after it in the worker would then go through latex - which fails on the
-    # first label with an ampersand. Its settings are put back as they were.
-    with matplotlib.rc_context():
-        from gaiaxpy import calibrate
-
-    record = {'source_id': int(source_id)}
-    for name in row.colnames:
-        if name in ('source_id', 'datalinkID'):
-            continue
-
-        value = row[name]
-        if np.ndim(value):
-            value = np.ma.filled(np.ma.asarray(value, dtype=float), np.nan)
-        record[name] = value
-
-    # GaiaXPy reports its progress on the console, which here is a worker's log
-    with open(os.devnull, 'w') as null, \
-            contextlib.redirect_stdout(null), contextlib.redirect_stderr(null):
-        spectra, sampling = calibrate(pd.DataFrame([record]),
-                                      sampling=GAIA_XP_SAMPLING,
-                                      truncation=False, save_file=False)
-
-    return Table({
-        'wavelength': np.asarray(sampling, dtype=float),
-        'flux': np.asarray(spectra['flux'].iloc[0], dtype=float),
-        'flux_error': np.asarray(spectra['flux_error'].iloc[0], dtype=float),
-    })
 
 
 # The three-dimensional maps are read one line of sight at a time, straight out
@@ -637,10 +504,7 @@ DUST_3D_MAPS = [
     state_acquired='info acquired',
     log_file='info.log',
     output_files=['info.log', 'galaxy_map.png', 'dust_3d.png', 'ps1.vot',
-                  'ps1.txt', 'ps1.png', 'gaia.vot', 'gaia.txt', 'gaia.png',
-                  'gaia_xp.png', 'gaia_xp.vot', 'gaia_xp.txt',
-                  'gaia_rvs.png', 'gaia_rvs.vot', 'gaia_rvs.txt',
-                  'references.vot', 'catalogues.vot'],
+                  'ps1.txt', 'ps1.png', 'references.vot', 'catalogues.vot'],
     button_text='Get Target Info',
     button_class='btn-info',
     # Coordinates every source queries by, and the colours they convert with
@@ -655,8 +519,8 @@ DUST_3D_MAPS = [
         "for what the target is called and where it is, the AAVSO VSX for "
         "whether it is a known variable and of what kind, VizieR for "
         "catalogue photometry, Gaia DR4 for parallax, proper motion and the "
-        "astrophysical parameters, and Gaia DR3 for whatever DR4 lacks and "
-        "for the XP and RVS spectra."),
+        "astrophysical parameters, and Gaia DR3 for whatever DR4 lacks. The "
+        "Gaia spectra and epoch photometry are a step of their own."),
     about_links=[
         ('SIMBAD', 'https://simbad.cds.unistra.fr/simbad/'),
         ('AAVSO VSX', 'https://vsx.aavso.org/'),
@@ -666,19 +530,8 @@ DUST_3D_MAPS = [
     # Not a source itself - it resolves what every source queries by
     kind=KIND_ALWAYS,
     # It resolves the target and describes it, which it can always do; the
-    # photometry and the spectrum below are what it finds along the way
+    # photometry below is what it finds along the way
     data_files=[],
-    # Spectral viewer. Two spectra of the one mission - the XP sampled
-    # spectrum and the RVS mean spectrum - so they are matched by a glob and
-    # named individually rather than sharing the one label.
-    spectrum_files='gaia_*.txt',
-    spectrum_label='Gaia',
-    spectrum_labels={'xp': 'XP', 'rvs': 'RVS'},
-    # By filename order, which is how the viewer enumerates them: gaia_rvs
-    # before gaia_xp. Written in that order so that XP keeps the blue it has
-    # always had rather than being recoloured by the arrival of a second
-    # spectrum beside it.
-    spectrum_palette=['#c2185b', '#2980b9'],
     # Template metadata
     template_layout='custom',
 )
@@ -1064,16 +917,24 @@ def target_info(config, basepath=None, verbose=True, show=False):
         if _number(star, 'Source') is not None:
             config['gaia_source'] = int(star['Source'])
 
-        # Said rather than left to silence: most sources have no XP spectrum,
-        # and its absence below is otherwise indistinguishable from a failure
+        # Which spectra DR3 published, for the Gaia step to ask only for
+        # those - and said rather than left to silence: most sources have no
+        # XP spectrum, and its absence there is otherwise indistinguishable
+        # from a failure
         if not _number(star, 'XPsamp') and not _number(star, 'XPcont'):
-            log("No XP spectrum was published for this source")
+            log("No DR3 XP spectrum was published for this source")
+            config['gaia_dr3_xp'] = 'none'
         elif not _number(star, 'XPsamp'):
-            log("Only the XP coefficients were published for this source, "
-                "so the spectrum is sampled from them")
+            log("Only the DR3 XP coefficients were published for this source")
+            config['gaia_dr3_xp'] = 'continuous'
+        else:
+            config['gaia_dr3_xp'] = 'sampled'
 
         if _number(star, 'RVS') == 0:
-            log("No RVS spectrum was published for this source")
+            log("No DR3 RVS spectrum was published for this source")
+            config['gaia_dr3_rvs'] = False
+        elif _number(star, 'RVS') is not None:
+            config['gaia_dr3_rvs'] = True
 
         # Kept for the distances section below, which turns them into a
         # velocity once it knows how far away the star is
@@ -1082,208 +943,6 @@ def target_info(config, basepath=None, verbose=True, show=False):
             value = _number(star, key)
             if value is not None:
                 config[name] = value
-
-    # Gaia DR3 XP spectrum
-    #
-    # Published for a fraction of the catalogue only, and the catalogue says
-    # which - so nothing is asked for that is known not to be there. The
-    # sampled spectrum where it was published, and otherwise the one the
-    # coefficients describe, which is also the way round Vizier being down.
-    if config.get('gaia_source') and (_number(star, 'XPsamp') or _number(star, 'XPcont')):
-        log("\n---- Gaia DR3 XP spectrum ----\n")
-
-        cache_name = f"gaiaxp_{ra:.4f}_{dec:.4f}.vot"
-
-        with cached_votable_query(cache_name, basepath, log, 'Gaia DR3 XP spectrum',
-                                  refresh=refresh_cache) as cache:
-            if not cache.hit:
-                xp = None
-                # Whether every service asked answered, so that an empty
-                # answer may be cached as one
-                answered = True
-
-                if _number(star, 'XPsamp'):
-                    try:
-                        # Vizier serves the same spectra as the mission archive -
-                        # checked point by point, and identical to the precision
-                        # they are stored at - which keeps this on the one service
-                        # the rest of the step already talks to
-                        xp = cds.vizier_region(ra, dec, GAIA_XP_SR,
-                                               GAIA_XP_CATALOGUE, log=log)
-
-                        if xp is not None:
-                            # A cone this size can hold more than one Gaia source,
-                            # each with its own spectrum, so the nearest is taken
-                            if 'Source' in xp.colnames and config.get('gaia_source'):
-                                wanted = xp['Source'] == config['gaia_source']
-                                if np.sum(wanted):
-                                    xp = xp[wanted]
-
-                            xp = Table({
-                                'wavelength': np.asarray(xp['lambda'], dtype=float),
-                                'flux': np.asarray(xp['Flux'], dtype=float),
-                                'flux_error': np.asarray(xp['e_Flux'], dtype=float),
-                            })
-                            xp.sort('wavelength')
-                    except Exception as e:
-                        log(f"Error: could not fetch the sampled XP spectrum: {e}")
-                        answered = False
-                        xp = None
-
-                if xp is None and _number(star, 'XPcont'):
-                    try:
-                        row = _xp_coefficients(config['gaia_source'], log=log)
-
-                        if row is not None:
-                            xp = _xp_sampled(row, config['gaia_source'])
-                            log("Sampled from the XP coefficients, at the wavelengths "
-                                "the archive samples its own spectra at")
-                    except Exception as e:
-                        log(f"Error: could not get the XP spectrum from its coefficients: {e}")
-                        answered = False
-                        xp = None
-
-                if xp is not None:
-                    cache.save(xp)
-                elif answered:
-                    cache.save_empty()
-            else:
-                xp = cache.data
-
-        if xp is not None and len(xp):
-            # As Vizier serves it: nanometres, and W/nm/m2. The cache keeps
-            # that, being the archive's own answer; what is written out is on
-            # the scale every spectrum here is written on.
-            lam = np.asarray(xp['wavelength'], dtype=float)
-            flux = np.asarray(xp['flux'], dtype=float) * GAIA_XP_TO_CGS
-            err = np.asarray(xp['flux_error'], dtype=float) * GAIA_XP_TO_CGS
-
-            log(f"{len(xp)} points from {lam.min():.0f} to {lam.max():.0f} nm")
-            log("Sampled from the basis functions Gaia publishes rather than "
-                "observed as drawn, at a resolution of some tens - the wiggles "
-                "are mostly the reconstruction, not lines")
-
-            # The fluxes run to 1e-14 or so, which no axis should have to say
-            scale = 1e-14
-
-            with plots.figure_saver(os.path.join(basepath, 'gaia_xp.png'),
-                                    figsize=(8, 4), show=show) as fig:
-                ax = fig.add_subplot(1, 1, 1)
-
-                ax.fill_between(lam, (flux - err)/scale, (flux + err)/scale,
-                                alpha=0.25, color='#2980b9', lw=0)
-                ax.plot(lam, flux/scale, '-', lw=1, color='#2980b9')
-
-                ax.grid(alpha=0.2)
-                ax.set_xlabel('Wavelength, nm')
-                ax.set_ylabel(r'Flux, $10^{-14}$ erg s$^{-1}$ cm$^{-2}$ $\AA^{-1}$')
-                ax.set_title(f"{config['target_name']} - Gaia DR3 XP spectrum")
-
-            log("XP spectrum plot saved to file:gaia_xp.png")
-
-            # Both forms, as everything else here is written: the VOTable
-            # keeps the units and the column types, the text one opens
-            # anywhere
-            written = Table({
-                'wavelength': lam * GAIA_XP_TO_ANGSTROM,
-                'flux': flux,
-                'flux_error': err,
-            })
-
-            write_spectrum(written, basepath, 'gaia_xp')
-            log("XP spectrum written to file:gaia_xp.vot")
-            log("XP spectrum written to file:gaia_xp.txt")
-
-    # Gaia DR3 RVS mean spectrum
-    #
-    # The same shape of thing as the XP spectrum above, from the same release
-    # and the same service, and asked for on the same terms: only where the
-    # catalogue row says one was published.
-    if config.get('gaia_source') and _number(star, 'RVS'):
-        log("\n---- Gaia DR3 RVS spectrum ----\n")
-
-        cache_name = f"gaiarvs_{ra:.4f}_{dec:.4f}.vot"
-
-        with cached_votable_query(cache_name, basepath, log, 'Gaia DR3 RVS spectrum',
-                                  refresh=refresh_cache) as cache:
-            if not cache.hit:
-                try:
-                    rvs = cds.vizier_region(ra, dec, GAIA_RVS_SR,
-                                            GAIA_RVS_CATALOGUE, log=log)
-
-                    if rvs is not None:
-                        # A cone this size can hold more than one Gaia source,
-                        # each with its own spectrum, so the one this step has
-                        # settled on is the one taken
-                        if 'Source' in rvs.colnames:
-                            wanted = rvs['Source'] == config['gaia_source']
-                            if np.sum(wanted):
-                                rvs = rvs[wanted]
-
-                        rvs = Table({
-                            'wavelength': np.asarray(rvs['lambda'], dtype=float),
-                            'flux': np.asarray(rvs['Flux'], dtype=float),
-                            'flux_error': np.asarray(rvs['e_Flux'], dtype=float),
-                            'transits': np.asarray(rvs['NTransit'], dtype=float),
-                        })
-                        rvs.sort('wavelength')
-                        cache.save(rvs)
-                    else:
-                        cache.save_empty()
-                        rvs = None
-                except Exception as e:
-                    log(f"Error: could not fetch the RVS spectrum: {e}")
-                    rvs = None
-            else:
-                rvs = cache.data
-
-        if rvs is not None and len(rvs):
-            # As Vizier serves it: nanometres, and a flux already divided by
-            # its own continuum. The cache keeps that; what is written out is
-            # on the wavelength scale every spectrum here is written on, and
-            # keeps the flux as it is - there being no flux scale to convert.
-            lam = np.asarray(rvs['wavelength'], dtype=float)
-            flux = np.asarray(rvs['flux'], dtype=float)
-            err = np.asarray(rvs['flux_error'], dtype=float)
-
-            transits = (_number(rvs[0], 'transits')
-                        if 'transits' in rvs.colnames else None)
-
-            log(f"{len(rvs)} points from {lam.min():.1f} to {lam.max():.1f} nm"
-                + (f", combined from {int(transits)} transits"
-                   if transits else ''))
-            log("Continuum normalised rather than flux calibrated, as the "
-                "mission publishes it - the numbers run about one")
-
-            with plots.figure_saver(os.path.join(basepath, 'gaia_rvs.png'),
-                                    figsize=(8, 4), show=show) as fig:
-                ax = fig.add_subplot(1, 1, 1)
-
-                ax.fill_between(lam, flux - err, flux + err,
-                                alpha=0.25, color='#c2185b', lw=0)
-                ax.plot(lam, flux, '-', lw=0.8, color='#c2185b')
-
-                # The three lines the window was chosen for, and which the
-                # radial velocities are measured from
-                for line in GAIA_RVS_CA_TRIPLET:
-                    ax.axvline(line, color='#7f8c8d', lw=0.6, ls='--', alpha=0.6)
-
-                ax.grid(alpha=0.2)
-                ax.set_xlabel('Wavelength, nm')
-                ax.set_ylabel('Flux, relative to the continuum')
-                ax.set_title(f"{config['target_name']} - Gaia DR3 RVS spectrum"
-                             "  (dashed: Ca II triplet)")
-
-            log("RVS spectrum plot saved to file:gaia_rvs.png")
-
-            write_spectrum(Table({
-                'wavelength': lam * GAIA_RVS_TO_ANGSTROM,
-                'flux': flux,
-                'flux_error': err,
-            }), basepath, 'gaia_rvs', calibrated=False)
-
-            log("RVS spectrum written to file:gaia_rvs.vot")
-            log("RVS spectrum written to file:gaia_rvs.txt")
 
     # Gaia DR3 astrophysical parameters
     #
@@ -1479,10 +1138,10 @@ def target_info(config, basepath=None, verbose=True, show=False):
     # astrometry and photometry, and every module of the astrophysical
     # parameters run again. Where DR4 has an answer it replaces DR3's in the
     # config, which is what the sections below and the other steps read; where
-    # it has none, DR3's stands. The spectra above, the epoch photometry and
-    # the Bailer-Jones distances stay DR3, as does gaia_source, which they are
-    # looked up by: a DR4 source_id is not always DR3's, and is kept apart
-    # under gaia_dr4_source.
+    # it has none, DR3's stands. The Bailer-Jones distances stay DR3, as does
+    # gaia_source, which they are looked up by: a DR4 source_id is not always
+    # DR3's, and is kept apart under gaia_dr4_source, which the Gaia step
+    # fetches the DR4 spectra and epoch photometry by.
     log("\n---- Gaia DR4 ----\n")
 
     def _dr4(key, value, label, fmt, unit='', span=''):
@@ -2248,149 +1907,6 @@ def target_info(config, basepath=None, verbose=True, show=False):
     else:
         log("Warning: No Pan-STARRS DR2 warp data found")
 
-    # Gaia DR3 epoch photometry
-    log("\n---- Gaia DR3 epoch photometry ----\n")
-
-    cache_name = f"gaiadr3_epphot_{ra:.4f}_{dec:.4f}.vot"
-
-    with cached_votable_query(cache_name, basepath, log, 'Gaia DR3 epoch photometry',
-                              refresh=refresh_cache) as cache:
-        if not cache.hit:
-            try:
-                # Published for the sources Gaia flags as variable, so most
-                # targets have none of it
-                epphot = cds.vizier_cat(ra, dec, GAIA_EPPHOT_SR, 'I/355/epphot',
-                                        augment_bands=False, log=log)
-                if epphot is not None:
-                    cache.save(epphot)
-                else:
-                    cache.save_empty()
-                    epphot = None
-            except Exception as e:
-                import traceback
-                traceback.print_exc()
-                log(f"Error: could not download the data - {type(e).__name__}: {e}")
-                epphot = None
-        else:
-            epphot = cache.data
-
-    if epphot and len(epphot):
-        # A cone of a few arcsec may still catch a neighbour, and mixing two
-        # stars' transits would be worse than missing one
-        sources = np.unique(epphot['Source'])
-        if len(sources) > 1:
-            dist = np.hypot((np.asarray(epphot['RA_ICRS'], float) - ra)
-                            * np.cos(np.deg2rad(dec)),
-                            np.asarray(epphot['DE_ICRS'], float) - dec)
-            closest = epphot['Source'][np.argmin(dist)]
-            log(f"{len(sources)} Gaia sources within {GAIA_EPPHOT_SR:.0f} arcsec, "
-                f"keeping the closest one ({closest})")
-            epphot = epphot[epphot['Source'] == closest]
-
-        # Gaia gives one row per transit, carrying a time and a magnitude for
-        # each band at once. Unpacked here into one row per measurement, the way
-        # every other source is stored.
-        mjd, mag, magerr, filt, transit = [], [], [], [], []
-
-        for band, tcol, mcol, fcol, ecol, rcol in GAIA_EPPHOT_BANDS:
-            t_ = np.asarray(epphot[tcol], float)
-            m_ = np.asarray(epphot[mcol], float)
-            f_ = np.asarray(epphot[fcol], float)
-            e_ = np.asarray(epphot[ecol], float)
-            rejected = np.asarray(epphot[rcol]).astype(int) != 0
-
-            idx = np.isfinite(t_) & np.isfinite(m_) & np.isfinite(f_) & (f_ > 0)
-
-            log(f"{band}: {int(np.sum(idx))} epochs"
-                + (f", {int(np.sum(idx & rejected))} rejected by Gaia"
-                   if np.any(idx & rejected) else ''))
-
-            idx &= ~rejected
-
-            mjd.append(t_[idx] + GAIA_MJD0)
-            mag.append(m_[idx])
-            # Gaia quotes fluxes and their errors rather than magnitude errors
-            magerr.append(2.5/np.log(10) * e_[idx]/f_[idx])
-            filt.append(np.full(int(np.sum(idx)), band, dtype='<U2'))
-            transit.append(np.asarray(epphot['TransitID'])[idx])
-
-        gaia = Table({
-            'mjd': np.concatenate(mjd),
-            'mag': np.concatenate(mag),
-            'magerr': np.concatenate(magerr),
-            'filter': np.concatenate(filt),
-            'TransitID': np.concatenate(transit),
-        })
-        gaia.sort('mjd')
-
-        if len(gaia):
-            log_conversion(
-                log, 'Gaia DR3',
-                'no conversion applied - each band is published as measured',
-                {'colour term': ('none', 'G, BP and RP are already on the Gaia scale'),
-                 'magnitude error': '2.5/ln(10) * e_F/F, as Gaia quotes fluxes'},
-                npoints=len(gaia),
-                heading=False,
-            )
-
-            # G onto g for the combined light curve. G rather than BP, which
-            # sits nearer g and would need the smaller correction: G is the
-            # better measured of the two and its relation the better determined.
-            bp_minus_rp, bp_minus_rp_origin = assumed_color(config, 'BP_minus_RP')
-
-            gaia['mag_g'] = np.nan
-            idx_G = gaia['filter'] == 'G'
-            gaia['mag_g'][idx_G] = gaia_g_to_g(gaia['mag'][idx_G], bp_minus_rp)
-
-            n_G = int(np.sum(idx_G))
-
-            if n_G:
-                lo, hi = GAIA_G_TO_G_RANGE
-                if not lo <= bp_minus_rp <= hi:
-                    log(f"Warning: (BP - RP) = {bp_minus_rp:.3f} is outside "
-                        f"{lo} to {hi}, where the relation was fitted - the "
-                        f"converted g is an extrapolation")
-
-                log_conversion(
-                    log, 'Gaia DR3',
-                    GAIA_G_TO_G_FORMULA,
-                    {'(BP - RP)': (bp_minus_rp, bp_minus_rp_origin),
-                     'scatter of the relation': GAIA_G_TO_G_SIGMA,
-                     'valid for': f"{lo} < BP - RP < {hi}"},
-                    npoints=n_G,
-                    note='Gaia EDR3 documentation, Table 5.6; the colour is '
-                         'assumed constant and the native bands are kept',
-                    heading=False,
-                )
-
-            log_bands(log, 'Gaia DR3', [
-                {'label': band, 'kind': 'native',
-                 'npoints': int(np.sum(gaia['filter'] == band)),
-                 'note': 'per-transit photometry, as reported'}
-                for band, *_ in GAIA_EPPHOT_BANDS
-            ] + [
-                {'label': 'g (conv.)', 'kind': 'derived', 'npoints': n_G,
-                 'note': 'G on the common g scale'},
-            ], heading=False)
-
-            gaia.write(os.path.join(basepath, 'gaia.vot'), format='votable', overwrite=True)
-            gaia.write(os.path.join(basepath, 'gaia.txt'), format='ascii.commented_header', overwrite=True)
-            log("Gaia DR3 epoch photometry written to file:gaia.vot")
-            log("Gaia DR3 epoch photometry written to file:gaia.txt")
-
-            _plot_epoch_photometry(
-                gaia, GAIA_COLOURS, os.path.join(basepath, 'gaia.png'),
-                f"{config['target_name']} - Gaia DR3 epoch photometry",
-                show=show)
-            log("Gaia DR3 epoch photometry lightcurve written to file:gaia.png")
-        else:
-            log("Warning: No usable Gaia DR3 epoch photometry")
-
-    else:
-        log("Warning: No Gaia DR3 epoch photometry found - it is published "
-            "only for the sources Gaia treats as variable")
-
-
 # Register lightcurve-only sources (no processing function)
 # These sources have data files but no automated acquisition
 from .. import surveys
@@ -2445,47 +1961,6 @@ surveys.register_lightcurve_source(
     lc_err_column='magerr',
     lc_filter_column='filter',
     lc_color='#2ca02c',
-    lc_mode='magnitude',
-    lc_short=True,
-)
-
-surveys.register_lightcurve_source(
-    source_id='gaia',
-    name='Gaia DR3',
-    short_name='Gaia',
-    votable_file='gaia.vot',
-    about=(
-        "Gaia DR3 - astrometry, three-band photometry and per-transit "
-        "measurements for nearly two billion sources, and the parallax most "
-        "distances here rest on. Fetched by the target info step."),
-    about_links=[
-        ('Gaia DR3', 'https://www.cosmos.esa.int/web/gaia/dr3'),
-        ('Gaia archive', 'https://gea.esac.esa.int/archive/'),
-    ],
-    acknowledgement=(
-        "This work presents results from the European Space Agency (ESA) "
-        "space mission Gaia. Gaia data are being processed by the Gaia Data "
-        "Processing and Analysis Consortium (DPAC). Funding for the DPAC is "
-        "provided by national institutions, in particular the institutions "
-        "participating in the Gaia MultiLateral Agreement (MLA). The Gaia "
-        "mission website is https://www.cosmos.esa.int/gaia. The Gaia "
-        "archive website is https://archives.esac.esa.int/gaia."),
-    lc_bands=[
-        surveys.band(band, 'mag', 'magerr', surveys.BAND_NATIVE,
-                     filter_column='filter', filter_value=band, color=color,
-                     note='Gaia DR3 per-transit photometry, as reported')
-        for band, color in GAIA_COLOURS
-    ] + [
-        surveys.band('g (conv.)', 'mag_g', 'magerr', surveys.BAND_DERIVED,
-                     filter_column='filter', filter_value='G', color='#7f7f7f',
-                     note='G onto g through an assumed BP - RP '
-                          '(Gaia EDR3 documentation, Table 5.6)',
-                     combined=True),
-    ],
-    lc_mag_column='mag',
-    lc_err_column='magerr',
-    lc_filter_column='filter',
-    lc_color='#333333',
     lc_mode='magnitude',
     lc_short=True,
 )

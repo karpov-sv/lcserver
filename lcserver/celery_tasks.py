@@ -455,6 +455,34 @@ def _collect_ids(result):
 
 
 # Higher-level interface for running multiple processing steps for the target
+def lanes(steps):
+    """The steps of a run's group, as the sequences they must run in.
+
+    Most steps are a lane of their own. One declaring `after` a step that is
+    also in the run joins that step's lane behind it, so that it reads what the
+    other wrote rather than racing it - and waits only for that, not for the
+    whole group. Lanes it joins are merged, in the order the steps came.
+    """
+    owner = {_: _ for _ in steps}
+    lanes = {_: [_] for _ in steps}
+
+    for step in steps:
+        deps = [_ for _ in surveys.get_survey_source(step).get('after') or []
+                if _ in owner and _ != step]
+
+        if not deps:
+            continue
+
+        heads = list(dict.fromkeys([owner[_] for _ in deps] + [owner[step]]))
+        merged = [_ for head in heads for _ in lanes.pop(head)]
+
+        lanes[merged[0]] = merged
+        for _ in merged:
+            owner[_] = merged[0]
+
+    return list(lanes.values())
+
+
 def run_target_steps(target, steps):
     """
     Build and execute a chain of processing steps for a target.
@@ -473,7 +501,9 @@ def run_target_steps(target, steps):
       photometry with what it writes. ZTF measures the colour that five of
       them use, and alongside them they would race it and silently fall back
       to the catalogue value the info step derived;
-    - the combined plot last, as it reads what all of them wrote.
+    - the combined plot last, as it reads what all of them wrote;
+    - within the group, a source declaring `after` another behind that one,
+      in a lane of their own - see lanes().
 
     A step that fails does not end the run: the sources are independent, so
     the rest carry on and task_finalize reports how many failed. Only
@@ -545,11 +575,15 @@ def run_target_steps(target, steps):
             args=[target.id, 'acquiring lightcurves'], immutable=True))
 
         # The group members never raise - they record their own failures - so
-        # the callback runs whatever happens to any of them
-        todo.append(chord(
-            group([get_survey_task(_).subtask(args=[target.id, False], immutable=True)
-                   for _ in parallel]),
-            chain(tail)))
+        # the callback runs whatever happens to any of them. A member is a
+        # lane: one source, or a source and those that read its files after it.
+        def member(lane):
+            tasks = [get_survey_task(_).subtask(args=[target.id, False], immutable=True)
+                     for _ in lane]
+            return tasks[0] if len(tasks) == 1 else chain(tasks)
+
+        todo.append(chord(group([member(_) for _ in lanes(parallel)]),
+                          chain(tail)))
     else:
         todo += tail
 

@@ -139,6 +139,10 @@ def survey_source(
     # the steps that are not a source of their own and belong to every run
     # whichever is asked for; the info step is the one of those.
     kind=KIND_PHOTOMETRY,
+    # Other kinds of run that want this source too. The page lays a source out
+    # under its `kind` alone, but one bringing back both - Gaia, with a light
+    # curve and two spectra - belongs in a run after either.
+    extra_kinds=None,
     # What the source is here to bring back. A run that ends without any of
     # these found nothing, however cleanly it finished - which is how a step
     # that came back empty is told apart from one that came back with data.
@@ -165,6 +169,11 @@ def survey_source(
     # the letter its filenames carry maps to what that phase calls a segment
     lc_segment_prefixes=None,
     lc_color_palette=None,
+    # Where the source comes in the combined light curve, which assigns its
+    # colours in this order, if not where `order` puts it. Gaia's light curve
+    # was the info step's until DR4 and was coloured last; listed first now, it
+    # would recolour every source after it.
+    combined_order=None,
     # Spectra, for the spectral viewer. A source writing them says only where
     # they are; what is in them is fixed, and the same for every source:
     #
@@ -195,7 +204,7 @@ def survey_source(
     spectrum_hidden=None,            # glob pattern, or a list, loaded but unticked
     spectrum_label=None,             # what to call them, if not the short name
     # Where one source publishes a few named spectra rather than many alike -
-    # the info step's Gaia XP and RVS - this names each of them. Keyed by the
+    # Gaia's XP and RVS - this names each of them. Keyed by the
     # part of the filename the glob stood for, so gaia_xp.txt under
     # 'gaia_*.txt' is looked up as 'xp'. Anything not named here keeps that
     # part of the filename, which is what a source with one spectrum per
@@ -207,6 +216,10 @@ def survey_source(
     # provides one runs before the sources that read it, rather than alongside
     # them - see run_target_steps().
     provides_config=None,
+    # Sources whose files this one reads. Where both are in a run, this one
+    # waits for them rather than racing them, while the rest of the run goes on
+    # alongside - the SED, which draws the Gaia XP spectrum, after Gaia.
+    after=None,
     # Set where a source deletes what every other source produced, so that
     # their recorded states stop describing anything that is still on disk
     clears_other_sources=False,
@@ -341,6 +354,9 @@ def survey_source(
             'help_text': help_text,
             'order': order,
             'kind': kind,
+            'extra_kinds': list(extra_kinds or []),
+            # What the page badges the section with besides its own kind
+            'extra_kind_labels': [KIND_LABELS[_] for _ in extra_kinds or []],
             'about': about,
             'about_links': about_links or [],
             'acknowledgement': acknowledgement,
@@ -359,6 +375,7 @@ def survey_source(
             'lc_segment_name': lc_segment_name,
             'lc_segment_prefixes': lc_segment_prefixes or {},
             'lc_color_palette': lc_color_palette,
+            'combined_order': combined_order,
             'spectrum_files': spectrum_files,
             'spectrum_points': spectrum_points,
             'spectrum_hidden': spectrum_hidden,
@@ -367,6 +384,7 @@ def survey_source(
             'spectrum_color': spectrum_color,
             'spectrum_palette': spectrum_palette,
             'provides_config': provides_config or [],
+            'after': list(after or []),
             'clears_other_sources': clears_other_sources,
             'manual': manual,
             # Template metadata
@@ -413,8 +431,7 @@ def get_about_entries():
     the archives, and an entry saying only a name describes nothing.
 
     Sources with no processing function are in it if they describe themselves.
-    Pan-STARRS and Gaia are fetched by the info step rather than by one of
-    their own, and a page listing where the data comes from would be wrong to
+    Pan-STARRS is fetched by the info step rather than by one of its own, and a page listing where the data comes from would be wrong to
     leave them out on a distinction the reader cannot see.
     """
     groups = []
@@ -587,7 +604,8 @@ def get_survey_ids_for_everything(kinds=None, info=True):
         entry = SURVEY_SOURCES[k]
         return (entry.get('processing_function') is not None
                 and not entry.get('manual')
-                and entry['kind'] in kinds | {KIND_ALWAYS})
+                and (entry['kind'] in kinds | {KIND_ALWAYS}
+                     or kinds & set(entry.get('extra_kinds') or ())))
 
     if not kinds:
         return ['info'] if info else []
@@ -641,7 +659,10 @@ def get_combined_series(short=False):
     series = []
     nsources = 0
 
-    for source_id, config in get_all_survey_sources().items():
+    ordered = sorted(SURVEY_SOURCES.items(),
+                     key=lambda x: x[1].get('combined_order') or x[1]['order'])
+
+    for source_id, config in ordered:
         if not config.get('votable_file'):
             continue
 
@@ -749,6 +770,8 @@ def get_cache_files():
     cache_patterns = [
         # Glob patterns for coordinate/name-based cache files
         'cache/*.vot',
+        # the DataLink's archives of many tables - Gaia's epoch RVS spectra
+        'cache/*.zip',
         # lightkurve downloads, a directory per source
         'cache/mast_*',
     ]
@@ -835,9 +858,16 @@ CACHE_PREFIXES = {
     'ps1_': 'info',
     'dust_': 'info',
     'dustext_': 'info',
-    'gaiaxp_': 'info',
-    'gaiarvs_': 'info',
     'skymapper_': 'info',
+    # Not the info step's: Gaia's light curve and spectra, DR4 and DR3
+    'gaiaxp_': 'gaia',
+    'gaiarvs_': 'gaia',
+    'gaiadr3_epphot_': 'gaia',
+    'gaiadr4_avail_': 'gaia',
+    'gaiadr4_xp_': 'gaia',
+    'gaiadr4_rvs_': 'gaia',
+    'gaiadr4_epphot_': 'gaia',
+    'gaiadr4_rvsepoch_': 'gaia',
     # Not the info step's: the SkyMapper light curve
     'skymapper_lc_': 'skymapper',
     # What MAST was asked for, and what it sent back: the product search of

@@ -94,6 +94,9 @@ def target_gaia(config, basepath='.', verbose=None, show=False):
   headings and badges each with it, and the checkboxes beside *Run everything*
   let a run ask for either on its own. `KIND_ALWAYS` is for a step belonging to
   every run whichever kind it asked for; the info step is the only one.
+- **`extra_kinds`** (list): Other kinds of run that want the source too. Its
+  section stays under `kind`; Gaia, with a light curve and two spectra, is
+  `KIND_PHOTOMETRY` with `extra_kinds=[KIND_SPECTROSCOPY]`.
 - **`form_fields`** (dict): Custom form fields (see below)
 - **`manual`** (bool): Leave the source out of "Run everything", so that it
   runs only from its own button (or `test_target -s <source>`). For a source

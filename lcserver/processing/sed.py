@@ -770,7 +770,7 @@ def _plot_positions(table, found, ra, dec, sr, basepath, config, log, show=False
 
 
 def _gaia_xp(basepath, log):
-    """The Gaia XP spectrum, where the info step left one.
+    """The Gaia XP spectrum, where the Gaia step left one.
 
     Drawn under the SED as a reference: it is a measured spectrum over the
     optical, in the same units, and the broadband points ought to lie along it.
@@ -851,6 +851,8 @@ def _gaia_xp(basepath, log):
     # Last of the spectral block: it is assembled out of other catalogues'
     # photometry rather than observed, and spans all of them
     order=89,
+    # The Gaia XP spectrum is drawn under the SED, so it waits for Gaia
+    after=['gaia'],
     about=(
         "Not one archive but all of them at once: the broadband photometry "
         "VizieR has gathered at a position, from GALEX in the ultraviolet "

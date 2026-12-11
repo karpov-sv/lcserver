@@ -164,7 +164,7 @@ CONVERSIONS = [
         'gaia_g_to_g', 'Gaia G to Pan-STARRS g', 'lcserver', 'G', 'g',
         terms=[('BP - RP', [-0.0064, 0.1548, 0.6365, -0.2199])],
         reference=REF_GAIA_EDR3[0], url=REF_GAIA_EDR3[1],
-        used_by='Gaia epoch photometry, in the info step',
+        used_by='Gaia epoch photometry, in the Gaia step',
         valid=[('BP - RP', 0.3, 3.0)], sigma=0.0745,
         note="G is converted rather than BP, which sits closer to g and would need "
              "a smaller correction: G is the more precisely measured of the two, and "

@@ -1591,7 +1591,7 @@ def mark_line(row, names, mask):
 
 # --------------------------------------------------- the Gaia XP spectrum
 
-# What the info step leaves behind where Gaia published one: the sampled BP/RP
+# What the Gaia step leaves behind where Gaia published one: the sampled BP/RP
 # spectrum, 343 points from 336 to 1020 nm in erg/s/cm2/A. It is not fitted
 # here. It is a second measurement of the same star over the same wavelengths
 # the photometry covers, taken as one epoch-average and calibrated by somebody
@@ -1652,7 +1652,7 @@ def is_xp(band):
 def read_xp(basepath):
     """The Gaia XP spectrum, on the units the rest of this module works in.
 
-    Written per Angstrom by the info step, as every spectrum on this site is,
+    Written per Angstrom by the Gaia step, as every spectrum on this site is,
     and read per micron, as every flux here is.
     """
     from astropy.table import Table
