@@ -168,6 +168,9 @@ document.addEventListener('DOMContentLoaded', function() {
   // one next to it.
   var chosen = null;
 
+  // The entry the list was last scrolled to show
+  var shown = null;
+
   ['wheel', 'touchstart', 'keydown', 'mousedown'].forEach(function(type) {
     window.addEventListener(type, function(event) {
       // Not a click on the rail itself, which is what set it
@@ -195,9 +198,29 @@ document.addEventListener('DOMContentLoaded', function() {
         current = i;
     });
 
+    var active = null;
+
     links.forEach(function(link, i) {
-      link.classList.toggle('active', chosen ? link === chosen : i === current);
+      var on = chosen ? link === chosen : i === current;
+      link.classList.toggle('active', on);
+      if (on)
+        active = link;
     });
+
+    // Where the list is longer than the window, it follows the reading, so
+    // that the entry marked is always in sight. Only when the mark moves, so
+    // that the list can still be scrolled by hand between times.
+    if (active && active !== shown) {
+      shown = active;
+
+      var top = active.offsetTop, bottom = top + active.offsetHeight;
+      var margin = 2 * active.offsetHeight;
+
+      if (top - margin < nav.scrollTop)
+        nav.scrollTop = Math.max(0, top - margin);
+      else if (bottom + margin > nav.scrollTop + nav.clientHeight)
+        nav.scrollTop = bottom + margin - nav.clientHeight;
+    }
   }
 
   function scheduleMark() {
