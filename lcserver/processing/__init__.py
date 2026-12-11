@@ -79,6 +79,21 @@ from astroquery import query as astroquery_query
 
 cache_conf.cache_active = False
 
+# astropy writes the TABLEDATA of a VOTable a row at a time into a buffer it
+# grows to the next power of two, and then puts a terminating NUL after the
+# row - one byte past the end of the buffer whenever the row's text comes out
+# at exactly 512, 1024, 2048... characters, as next_power_of_2() returns a
+# power of two itself. The byte lands on the heap and the worker crashes later,
+# anywhere, as the garbage collector meets what it overwrote: seen as a
+# segfault in a third of the TESS runs reading GSFC-ELEANOR-LITE, whose rows
+# run to about that length, under PYTHONMALLOC=debug as a bad trailing pad byte
+# freed by _write_tabledata. Present in astropy up to 8.0.3 at least
+# (io/votable/src/tablewriter.c). The pure Python writer it falls back on
+# writes the same bytes, and was measured at a tenth slower.
+import astropy.io.votable.tree as _votable_tree
+
+_votable_tree._has_c_tabledata_writer = False
+
 # That switch alone is not enough. astroquery only consults it when the caller
 # leaves the flag as None, and Vizier - the one client here that uses this
 # cache - passes cache=True from its own method defaults instead. Passing

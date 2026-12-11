@@ -38,7 +38,29 @@ from .tess_pixel import target_tess_pixel
 # own trend away, which is what keeps a rotation signal that spans days
 # intact where the others flatten it - at the price of a bare light curve,
 # with no uncertainties and no flags.
-TESS_AUTHORS = ['TESS-SPOC', 'QLP', 'SPOC']
+#
+# Three more come after them, for the sectors none of those has: TGLC and
+# GSFC-ELEANOR-LITE, which measured every star down to G or T = 16 in the
+# full-frame images, TGLC fitting the PSF of the neighbours out of it, and
+# PATHOS, which did the same for the stars of open clusters. All three cover
+# the first years of the mission only, where QLP and TESS-SPOC have the
+# brighter stars already - what they add is the fainter and the blended ones.
+TESS_AUTHORS = ['TESS-SPOC', 'QLP', 'SPOC', 'TGLC', 'GSFC-ELEANOR-LITE', 'PATHOS']
+
+# The other pipelines lightkurve reads, and which of their columns is the
+# corrected flux and which the raw one. Two of them are asked for by name only.
+# TASOC's are for the bright stars, which SPOC has as well, and are corrected
+# for asteroseismology - the slow variability removed as the systematics are.
+# CDIPS measured the stars of clusters and young associations, as magnitudes,
+# and its corrected ones are TFA-detrended against the stars around them,
+# which takes the star's own slow variability too.
+TESS_HLSP_FLUX = {
+    'TGLC': ('cal_psf_flux', 'psf_flux'),
+    'GSFC-ELEANOR-LITE': ('corr_flux', 'raw_flux'),
+    'PATHOS': ('psf_flux_cor', 'psf_flux_raw'),
+    'TASOC': ('flux_corr', 'flux_raw'),
+    'CDIPS': ('tfa1', 'irm1'),
+}
 
 # How far from the target a TIC entry may be and still be taken as it. A TESS
 # pixel is 21 arcsec, so a wider radius is how to reach the light curve of a
@@ -52,6 +74,76 @@ TESS_OWN_READERS = {'TEQUILA': download_tequila_lightcurve,
 # What QLP calls its detrended flux, newest name first - the column is
 # det_flux from sector 56 on and kspsap_flux before it
 QLP_DETRENDED_COLUMNS = ['det_flux', 'kspsap_flux']
+
+
+def select_hlsp_flux(lc, log, raw=False):
+    """The corrected or the raw flux of a pipeline in TESS_HLSP_FLUX, as a flux.
+
+    Each says it its own way, and is put in the one the rest of this module
+    reads: a ``flux`` and ``flux_err`` to be normalized by their median, and a
+    ``quality`` in the mission's bits where the pipeline keeps them.
+
+    - TASOC's corrected flux is in ppm about zero, which no median normalizes,
+      so it is put back about one; its own quality flag marks only the cadences
+      with no flux, and its pixel_quality holds the mission's bits.
+    - PATHOS keeps the mission's bits as dquality.
+    - CDIPS publishes magnitudes, turned into a flux relative to their median,
+      and a quality of 'G' for a good point, the rest of them being dropped.
+    - A raw column with no error of its own takes the corrected one's, scaled
+      to it - TGLC publishes the error of its normalized flux only.
+    """
+    author = lc.meta.get('AUTHOR')
+    corrected, rawcol = TESS_HLSP_FLUX[author]
+    column = rawcol if raw else corrected
+
+    if column not in lc.colnames:
+        log(f"    Warning: {author} light curve has no {column} column - "
+            f"keeping its {lc.meta.get('FLUX_ORIGIN')}")
+        return lc
+
+    def values(name):
+        return np.ma.filled(np.ma.asarray(getattr(lc[name], 'value', lc[name]),
+                                          dtype=float), np.nan)
+
+    if author == 'CDIPS':
+        mag = values(column)
+        err = values(column.replace('tfa', 'ire').replace('irm', 'ire'))
+        good = np.char.strip(np.asarray(lc['irq1']).astype(str)) == 'G'
+        mag[~good] = np.nan
+
+        flux = 10**(-0.4*(mag - np.nanmedian(mag)))
+        lc[column + '_flux'] = flux
+        lc[column + '_flux_err'] = 0.4*np.log(10) * flux * err
+        lc = unmask(lc.select_flux(column + '_flux'))
+        lc['quality'] = np.zeros(len(lc), dtype=int)
+
+        log(f"    Reading CDIPS {column}, turned from magnitudes into a relative "
+            f"flux, {int(np.sum(~good))} points not marked good dropped")
+        return lc
+
+    if author == 'TASOC' and column == 'flux_corr':
+        lc['flux_corr_rel'] = 1 + values('flux_corr')*1e-6
+        lc['flux_corr_rel_err'] = values('flux_corr_err')*1e-6
+        column = 'flux_corr_rel'
+
+    scale = None
+    if column + '_err' not in lc.colnames:
+        # The error the reader put beside the default column, on this one's scale
+        default = values(corrected)
+        scale = np.nanmedian(values(column)) / np.nanmedian(default)
+
+    err = values('flux_err')
+    lc = unmask(lc.select_flux(column))
+    if scale is not None:
+        lc['flux_err'] = u.Quantity(err * scale, lc['flux'].unit)
+
+    if author == 'TASOC' and 'pixel_quality' in lc.colnames:
+        lc['quality'] = np.asarray(lc['pixel_quality'], dtype=int)
+    elif author == 'PATHOS' and 'dquality' in lc.colnames:
+        lc['quality'] = np.asarray(lc['dquality'], dtype=int)
+
+    log(f"    Reading {author} {column}" + (", as asked" if raw else ""))
+    return lc
 
 
 def select_detrended_flux(lc, log, raw=False):
@@ -72,6 +164,9 @@ def select_detrended_flux(lc, log, raw=False):
     normalized scale; SPOC's comes with its own.
     """
     origin = lc.meta.get('FLUX_ORIGIN')
+
+    if lc.meta.get('AUTHOR') in TESS_HLSP_FLUX:
+        return select_hlsp_flux(lc, log, raw=raw)
 
     if raw:
         if lc.meta.get('AUTHOR') == 'QLP':
@@ -114,6 +209,11 @@ def select_detrended_flux(lc, log, raw=False):
                         ('TESS-SPOC', 'TESS-SPOC'),
                         ('QLP', 'QLP'),
                         ('SPOC', 'SPOC'),
+                        ('TGLC', 'TGLC (PSF, to G = 16, early sectors)'),
+                        ('GSFC-ELEANOR-LITE', 'GSFC-ELEANOR-LITE (to T = 16, early sectors)'),
+                        ('PATHOS', 'PATHOS (PSF, open clusters, sectors 1-26)'),
+                        ('TASOC', 'TASOC (bright stars, asteroseismology)'),
+                        ('CDIPS', 'CDIPS (clusters and young stars)'),
                         ('TEQUILA', 'TEQUILA (faint variables, sectors 1-26)'),
                         ('TARS', 'TARS (rotation, flux only)'),
                         ('PIXEL', 'Pixel-level (faint or blended stars)')],
@@ -123,8 +223,8 @@ def select_detrended_flux(lc, log, raw=False):
         'tess_flux': {
             'type': 'choice',
             'label': 'Flux',
-            'choices': [('corrected', 'Corrected by the pipeline (PDCSAP, QLP detrended)'),
-                        ('raw', 'Raw aperture photometry (SAP)')],
+            'choices': [('corrected', 'Corrected by the pipeline (PDCSAP, QLP detrended, ...)'),
+                        ('raw', 'Raw photometry (SAP, or the pipeline\'s own)')],
             'initial': 'corrected',
             'required': False,
         },
@@ -145,11 +245,18 @@ def select_detrended_flux(lc, log, raw=False):
     order=30,
     about=(
         "TESS, surveying almost the whole sky in sectors of 27 days since "
-        "2018 at two minute to half hour cadence. Both the mission's own "
-        "light curves and the QLP products, taken from MAST."),
+        "2018 at two minute to half hour cadence. The mission's own light "
+        "curves and those of the community pipelines - QLP, TGLC, "
+        "GSFC-ELEANOR-LITE, PATHOS, TASOC, CDIPS, TEQUILA and TARS - taken "
+        "from MAST."),
     about_links=[
         ('TESS at MAST', 'https://archive.stsci.edu/missions-and-data/tess'),
         ('TESS mission', 'https://tess.mit.edu/'),
+        ('TGLC', 'https://archive.stsci.edu/hlsp/tglc'),
+        ('GSFC-ELEANOR-LITE', 'https://archive.stsci.edu/hlsp/gsfc-eleanor-lite'),
+        ('PATHOS', 'https://archive.stsci.edu/hlsp/pathos'),
+        ('TASOC', 'https://archive.stsci.edu/hlsp/tasoc'),
+        ('CDIPS', 'https://archive.stsci.edu/hlsp/cdips'),
     ],
     acknowledgement=(
         "This paper includes data collected with the TESS mission, obtained "
@@ -234,10 +341,6 @@ def target_tess(config, basepath=None, verbose=True, show=False):
                                    refresh=refresh_cache,
                                    target=SkyCoord(ra, dec, unit='deg'),
                                    radius=tess_sr*u.arcsec, mission='TESS')
-
-    if len(res):
-        # Filter out CDIPS products
-        res = res[res.author != 'CDIPS']
 
     if not len(res):
         log("Warning: No TESS data found")

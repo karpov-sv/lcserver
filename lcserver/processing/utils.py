@@ -299,7 +299,10 @@ def unmask(lc):
     for name in ('flux', 'flux_err'):
         column = lc[name]
         unit = getattr(column, 'unit', None)
-        values = np.ma.filled(np.ma.asarray(column), np.nan)
+        # The bare numbers: a Quantity filled is still a Quantity, and
+        # multiplied by its unit again it came out in that unit squared
+        values = np.ma.filled(np.ma.asarray(getattr(column, 'value', column),
+                                            dtype=float), np.nan)
         lc[name] = values * unit if unit is not None else values
 
     return lc
