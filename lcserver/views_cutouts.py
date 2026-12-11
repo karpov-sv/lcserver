@@ -115,6 +115,7 @@ CUTOUT_SURVEYS = OrderedDict([
     ('wise_w4', {'name': 'WISE 22um', 'group': 'ir', 'hips': 'CDS/P/allWISE/W4', 'mono': True}),
 
     ('glimpse360', {'name': 'GLIMPSE360', 'group': 'ir', 'hips': 'IPAC/P/GLIMPSE360'}),
+    ('spitzer', {'name': 'Spitzer Color (3.6+4.5+8 µm)', 'group': 'ir', 'hips': 'CDS/P/SPITZER/color'}),
 
     ('herschel_pacs', {'name': 'HERSCHEL PACS Color', 'group': 'ir', 'hips': 'ESAVO/P/HERSCHEL/PACS-color'}),
 
