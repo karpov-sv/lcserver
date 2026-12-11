@@ -1,10 +1,12 @@
 {% extends "template.html" %}
+{% load survey_tags %}
 
 {% load filters %}
 
 {% block ptitle %}Light Curve : Target {{ target_id }} : LCServer{% endblock %}
 
-{% block title %}Interactive Light Curve Viewer{% endblock %}
+{# No page title: the target's name heads the tabs instead #}
+{% block title_div %}{% endblock %}
 
 {% block head %}
 <!-- Plotly.js -->
@@ -108,16 +110,7 @@
 
 {% block content %}
 
-<!-- Breadcrumb -->
-<nav aria-label="breadcrumb">
-  <ol class="breadcrumb">
-    <li class="breadcrumb-item">
-      <a href="{% url 'targets' id=target_id %}"><span class="fa fa-angle-left text-body"></span></a>
-      <a href="{% url 'targets' id=target_id %}">Target {{ target_id }}: {{ target.name }}</a>
-    </li>
-    <li class="breadcrumb-item active">Light Curve Viewer</li>
-  </ol>
-</nav>
+{% target_nav target 'lightcurve' %}
 
 <!-- Mode Toggle -->
 <div class="control-panel">

@@ -1,8 +1,10 @@
 {% extends "template.html" %}
+{% load survey_tags %}
 
 {% block ptitle %}References : Target {{ target_id }} : LCServer{% endblock %}
 
-{% block title %}References{% endblock %}
+{# No page title: the target's name heads the tabs instead #}
+{% block title_div %}{% endblock %}
 
 {% block head %}
 <style>
@@ -29,15 +31,7 @@
 
 {% block content %}
 
-<nav aria-label="breadcrumb">
-  <ol class="breadcrumb">
-    <li class="breadcrumb-item">
-      <a href="{% url 'targets' id=target_id %}"><span class="fa fa-angle-left text-body"></span></a>
-      <a href="{% url 'targets' id=target_id %}">Target {{ target_id }}: {{ target.name }}</a>
-    </li>
-    <li class="breadcrumb-item active">References</li>
-  </ol>
-</nav>
+{% target_nav target 'references' %}
 
 {% if not references %}
   <div class="alert alert-warning">

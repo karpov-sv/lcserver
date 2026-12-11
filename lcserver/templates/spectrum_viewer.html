@@ -1,8 +1,10 @@
 {% extends "template.html" %}
+{% load survey_tags %}
 
 {% block ptitle %}Spectra : Target {{ target_id }} : LCServer{% endblock %}
 
-{% block title %}Spectra{% endblock %}
+{# No page title: the target's name heads the tabs instead #}
+{% block title_div %}{% endblock %}
 
 {% block head %}
 <script src="https://cdn.plot.ly/plotly-3.7.0.min.js" charset="utf-8"></script>
@@ -77,15 +79,7 @@
 
 {% block content %}
 
-<nav aria-label="breadcrumb">
-  <ol class="breadcrumb">
-    <li class="breadcrumb-item">
-      <a href="{% url 'targets' id=target_id %}"><span class="fa fa-angle-left text-body"></span></a>
-      <a href="{% url 'targets' id=target_id %}">Target {{ target_id }}: {{ target.name }}</a>
-    </li>
-    <li class="breadcrumb-item active">Spectra</li>
-  </ol>
-</nav>
+{% target_nav target 'spectrum' %}
 
 <div id="loading-indicator" class="mt-3">
   <div class="d-flex align-items-center">

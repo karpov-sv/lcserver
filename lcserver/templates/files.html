@@ -1,24 +1,31 @@
 {% extends "template.html" %}
+{% load survey_tags %}
 
 {% load filters %}
 {% load humanize %}
 
 {% block ptitle %}{% if path %}{{ path }}{% else %}Files{% endif %} : LCServer{% endblock %}
 
-{% block title %}File browser{% endblock %}
+{# No page title: the target's name heads the tabs instead #}
+{% block title_div %}{% endblock %}
 
 {% block content %}
+
+  {% if is_target_browser %}
+    {% target_nav target 'files' %}
+  {% endif %}
 
   {% if breadcrumb %}
     <!-- Display breadcrumb with clickable path elements -->
     <nav aria-label="breadcrumb">
       <ol class="breadcrumb">
+        <!--
         {% if is_target_browser %}
           <li class="breadcrumb-item">
-            <a href="{% url 'targets' id=target_id %}"><span class="fa fa-angle-left text-body"/></a>
-            <a href="{% url 'targets' id=target_id %}">Target {{ target_id }}: {{ target.name }}</a>
+            <a href="{% url 'targets' id=target_id %}">Target {{ target_id }}</a>
           </li>
         {% endif %}
+        -->
 
         {% for bread in breadcrumb %}
           <li class="breadcrumb-item {% if forloop.last %}active{% endif %}">

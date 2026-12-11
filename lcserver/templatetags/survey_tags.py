@@ -122,3 +122,10 @@ def upload_choices():
     return {'type': uploads.UPLOAD_TYPES, 'flux': uploads.UPLOAD_FLUX_MODES,
             'wave_unit': uploads.UPLOAD_WAVE_UNITS,
             'max_mb': uploads.UPLOAD_MAX_BYTES // 2**20}
+
+
+@register.inclusion_tag('target_nav.html')
+def target_nav(target, active):
+    """The tabs every page of a target starts with, `active` being this one's."""
+    from ..views_spectrum import has_spectra
+    return {'target': target, 'active': active, 'has_spectra': has_spectra(target.path())}

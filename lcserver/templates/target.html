@@ -236,6 +236,7 @@
   Target {{ target.id }} : LCServer
 {% endblock %}
 
+{# No page title: the target's name heads the tabs instead #}
 {% block title_div %}{% endblock %}
 
 {% block content %}
@@ -244,19 +245,9 @@
     <p>Target not found</p>
   {% else %}
 
-    <h2>
-      {{ target.name }}
-    </h2>
+    {% target_nav target 'target' %}
 
-    {% if target.title %}
-    <div class="fst-italic mb-2">
-      {{ target.title }}
-    </div>
-    {% endif %}
     <div>
-      <a href="{% url 'target_files' id=target.id %}" class="text-decoration-none text-body hover-primary" title="Browse task files">
-        <i class="fa fa-folder-open"></i>
-      </a>
       Target {{ target.id }} created by <span class="text-primary fw-bold">{{ target.user|user }}</span> on {{ target.created|timestamp }} - {{ target.created|naturaltime }}
       {% if not user_may_submit %}
         <br>
@@ -314,16 +305,6 @@
             <button type="submit" name="action" value="target_info" class="btn btn-primary me-4">Get info</button>
 
             <button type="submit" name="action" value="target_everything" class="btn btn-secondary">Run everything</button>
-
-            <a href="{% url 'target_lightcurve' id=target.id %}" class="btn btn-info ms-4" title="Interactive light curve viewer">
-              <i class="fa fa-line-chart"></i> Light curves
-            </a>
-
-            {% if has_spectra %}
-              <a href="{% url 'target_spectrum' id=target.id %}" class="btn btn-info ms-2" title="Interactive spectral viewer">
-                <i class="fa fa-bar-chart"></i> Spectra
-              </a>
-            {% endif %}
 
             <!-- Unsafe controls -->
             <button class="btn btn-outline-secondary collapse-chevron-horizontal collapsed ms-4 me-4" type="button"

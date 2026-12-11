@@ -153,3 +153,10 @@ def show_table(table, maxrows=100):
         pass
 
     return mark_safe(contents)
+
+
+@register.filter('startswith')
+def startswith(text, starts):
+    if isinstance(text, str):
+        return text.startswith(starts)
+    return False

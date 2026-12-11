@@ -1,0 +1,56 @@
+<h1>
+  {{ target.name }}
+</h1>
+
+{% if target.title %}
+  <div class="fst-italic mb-2">
+    {{ target.title }}
+  </div>
+{% endif %}
+
+{% comment %}
+  The pages of one target, as tabs in the same place on each of them, so that
+  going from the light curves to the spectra is one click rather than a trip
+  back to the target page. The target's own page is the first tab, named for
+  the target, which is what the breadcrumb these replace used to say.
+{% endcomment %}
+<ul class="nav nav-tabs mb-3">
+  <li class="nav-item">
+    <a class="nav-link {% if active == 'target' %}active{% endif %}" href="{% url 'targets' id=target.id %}"
+       title="Acquisition and everything it produced">
+      <!-- <i class="fa fa-crosshairs"></i> Target {{ target.id }}: {{ target.name }} -->
+      <i class="fa fa-crosshairs"></i> Main
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if active == 'lightcurve' %}active{% endif %}" href="{% url 'target_lightcurve' id=target.id %}"
+       title="Interactive light curve viewer">
+      <i class="fa fa-line-chart"></i> Light curves
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if active == 'spectrum' %}active{% endif %} {% if not has_spectra and active != 'spectrum' %}disabled{% endif %}"
+       href="{% url 'target_spectrum' id=target.id %}"
+       title="{% if has_spectra %}Interactive spectral viewer and SED fitting{% else %}No spectra acquired yet{% endif %}">
+      <i class="fa fa-bar-chart"></i> Spectra
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if active == 'references' %}active{% endif %}" href="{% url 'target_references' id=target.id %}"
+       title="Papers SIMBAD links to the target">
+      <i class="fa fa-book"></i> References
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if active == 'catalogues' %}active{% endif %}" href="{% url 'target_catalogues' id=target.id %}"
+       title="VizieR catalogues with an entry at the target">
+      <i class="fa fa-table"></i> Catalogues
+    </a>
+  </li>
+  <li class="nav-item">
+    <a class="nav-link {% if active == 'files' %}active{% endif %}" href="{% url 'target_files' id=target.id %}"
+       title="Browse the target's files">
+      <i class="fa fa-folder-open"></i> Files
+    </a>
+  </li>
+</ul>
