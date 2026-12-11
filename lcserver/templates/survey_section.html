@@ -53,6 +53,10 @@
         </fieldset>
       </form>
     {% endif %}
+
+    {% if source_config.panel_template %}
+      {% include source_config.panel_template %}
+    {% endif %}
   </div>
 
   {# Rendered also while the step is pending or running, so that the log poller always has an element to update #}

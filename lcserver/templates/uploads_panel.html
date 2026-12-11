@@ -1,0 +1,103 @@
+{% load survey_tags %}
+{% comment %}
+  The files uploaded to a target, and what each is to be read as. Drawn in
+  the source's panel rather than with its output, so that there is somewhere
+  to upload the first file before the step has ever run. Every change starts
+  the step again, which is what turns the files into what the viewers show.
+{% endcomment %}
+{% upload_choices as choices %}
+{% with entries=target|upload_entries %}
+<div class="small mt-2">
+  {% if user_may_submit %}
+    <form action="{% url 'upload_data' target.id %}" method="POST" enctype="multipart/form-data" class="mb-2">
+      {% csrf_token %}
+      <fieldset class="d-flex flex-wrap align-items-center gap-2" {% if target.celery_id %}disabled{% endif %}>
+        <input type="file" name="files" multiple required class="form-control form-control-sm" style="max-width: 28em">
+        <button type="submit" class="btn btn-primary btn-sm">Upload</button>
+        <span class="text-muted">
+          Light curves, spectra or SED points as VOTable, FITS, ECSV, CSV or plain text,
+          up to {{ choices.max_mb }} MB each
+        </span>
+      </fieldset>
+    </form>
+  {% endif %}
+
+  {% if entries %}
+    <form action="{% url 'edit_uploads' target.id %}" method="POST" class="mb-0">
+      {% csrf_token %}
+      {# First in the form, so that Enter in a field saves rather than pressing the first delete button #}
+      <button type="submit" class="d-none" tabindex="-1" aria-hidden="true"></button>
+      <fieldset {% if target.celery_id or not user_may_submit %}disabled{% endif %}>
+        <div class="table-responsive">
+          <table class="table table-sm align-middle mb-1">
+            <thead>
+              <tr>
+                <th>File</th>
+                <th>Label</th>
+                <th>Read as</th>
+                <th title="For a light curve with no column of bands: the band all of it is in">Band</th>
+                <th title="For a spectrum: whether its flux is on a physical scale or continuum normalised">Flux</th>
+                <th title="For a spectrum or SED points whose file does not say: the unit of the wavelength">Wavelength</th>
+                <th title="Whether the file is shown at all">On</th>
+                <th>What was read</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {% for e in entries %}
+                <tr>
+                  <td class="text-nowrap">
+                    <a href="{% url 'target_view' target.id 'uploads/'|add:e.file %}" title="Uploaded {{ e.uploaded }}">{{ e.name }}</a>
+                    <span class="text-muted">{{ e.size|filesizeformat }}</span>
+                  </td>
+                  <td style="min-width: 10em">
+                    <input type="text" name="label_{{ e.id }}" value="{{ e.label }}" class="form-control form-control-sm">
+                  </td>
+                  <td>
+                    <select name="type_{{ e.id }}" class="form-select form-select-sm">
+                      {% for key, label in choices.type.items %}
+                        <option value="{{ key }}" {% if e.type == key %}selected{% endif %}>{{ label }}</option>
+                      {% endfor %}
+                    </select>
+                  </td>
+                  <td style="width: 5em">
+                    <input type="text" name="band_{{ e.id }}" value="{{ e.band }}" class="form-control form-control-sm" placeholder="V">
+                  </td>
+                  <td>
+                    <select name="flux_{{ e.id }}" class="form-select form-select-sm">
+                      {% for key, label in choices.flux.items %}
+                        <option value="{{ key }}" {% if e.flux == key %}selected{% endif %}>{{ label }}</option>
+                      {% endfor %}
+                    </select>
+                  </td>
+                  <td>
+                    <select name="wave_unit_{{ e.id }}" class="form-select form-select-sm">
+                      {% for key, label in choices.wave_unit.items %}
+                        <option value="{{ key }}" {% if e.wave_unit == key %}selected{% endif %}>{{ label }}</option>
+                      {% endfor %}
+                    </select>
+                  </td>
+                  <td>
+                    <input type="checkbox" name="enabled_{{ e.id }}" class="form-check-input" {% if e.enabled %}checked{% endif %}>
+                  </td>
+                  <td class="text-muted">{{ e.summary|default:"not read yet" }}</td>
+                  <td>
+                    {% if user_may_submit %}
+                      <button type="submit" name="delete" value="{{ e.id }}" class="btn btn-outline-danger btn-sm"
+                              title="Delete this file"
+                              onclick="return confirm('Delete {{ e.name|escapejs }}? This cannot be undone.');">&times;</button>
+                    {% endif %}
+                  </td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% if user_may_submit %}
+          <button type="submit" class="btn btn-outline-primary btn-sm">Save and read again</button>
+        {% endif %}
+      </fieldset>
+    </form>
+  {% endif %}
+</div>
+{% endwith %}

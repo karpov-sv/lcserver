@@ -164,6 +164,8 @@ from .corot import target_corot
 from .tess import target_tess
 from .dasch import target_dasch
 from .applause import target_applause
+# What the user uploaded, read like the rest
+from .uploads import target_uploads
 from .combined import target_combined
 
 # Export all functions and utilities
@@ -191,5 +193,6 @@ __all__ = [
     'target_applause',
     'target_mmt9',
     'target_fram',
+    'target_uploads',
     'target_combined',
 ]

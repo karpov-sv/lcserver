@@ -413,6 +413,25 @@ def target_cache_entries(target):
     return entries
 
 
+def start_step(target, source_id):
+    """Run one step of a target on its own.
+
+    The id is settled and recorded before the task is published, not after:
+    the task asks on entry whether it still has a celery_id, to see whether it
+    has been cancelled, and a worker can reach that question before a save
+    that comes afterwards - reading none, and doing nothing at all.
+    """
+    survey_config = surveys.get_survey_source(source_id)
+
+    signature = celery_tasks.get_survey_task(source_id).subtask(args=[target.id])
+    target.celery_id = signature.freeze().id
+    target.state = survey_config['state_acquiring']
+    target.source_states = dict(target.source_states or {}, **{source_id: 'pending'})
+    target.save()
+
+    signature.apply_async()
+
+
 def targets(request, id=None):
     context = {}
 
@@ -614,21 +633,7 @@ def targets(request, id=None):
                                 target.title = form.cleaned_data.get('title')
                             target.save()
 
-                        # Get task function and start it. The id is settled and
-                        # recorded before the task is published, not after: the
-                        # task asks on entry whether it still has a celery_id,
-                        # to see whether it has been cancelled, and a worker
-                        # can reach that question before a save that comes
-                        # afterwards - reading none, and doing nothing at all.
-                        signature = celery_tasks.get_survey_task(source_id).subtask(
-                            args=[target.id])
-                        target.celery_id = signature.freeze().id
-                        target.state = survey_config['state_acquiring']
-                        target.source_states = dict(target.source_states or {},
-                                                    **{source_id: 'pending'})
-                        target.save()
-
-                        signature.apply_async()
+                        start_step(target, source_id)
 
                         messages.success(request,
                             f"Started getting {survey_config['short_name']} data for target {target.id}")

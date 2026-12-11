@@ -402,6 +402,10 @@ def task_cleanup(self, id, finalize=True):
     basepath = target.path()
 
     for path in glob.glob(os.path.join(basepath, '*')):
+        # What the user uploaded is theirs, and not ours to throw away: it is
+        # removed one file at a time, or with the target
+        if os.path.basename(path) == 'uploads':
+            continue
         if os.path.isdir(path):
             shutil.rmtree(path)
         else:

@@ -106,3 +106,19 @@ def source_state(target, source_id):
         target._source_states = surveys.get_source_states(target)
 
     return target._source_states.get(source_id, '')
+
+
+@register.filter
+def upload_entries(target):
+    """What has been uploaded to a target, for the uploads panel."""
+    from ..processing.uploads import read_manifest
+    return read_manifest(target.path())
+
+
+@register.simple_tag
+def upload_choices():
+    """The choices the uploads panel offers for each file."""
+    from ..processing import uploads
+    return {'type': uploads.UPLOAD_TYPES, 'flux': uploads.UPLOAD_FLUX_MODES,
+            'wave_unit': uploads.UPLOAD_WAVE_UNITS,
+            'max_mb': uploads.UPLOAD_MAX_BYTES // 2**20}

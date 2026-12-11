@@ -109,7 +109,7 @@ def load_magnitude_data(basepath):
             x = np.asarray(data['mjd'], dtype=float)
             color = survey_config.get('lc_color', '#000000')
 
-            for band in surveys.get_source_bands(survey_config):
+            for band in surveys.get_source_bands(survey_config, data):
                 if band['mag'] not in data.colnames or band['err'] not in data.colnames:
                     # An older file, written before this band existed
                     continue

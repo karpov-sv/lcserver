@@ -29,6 +29,7 @@ from . import views_models
 from . import views_passbands
 from . import views_spectrum
 from . import views_references
+from . import views_uploads
 
 urlpatterns = [
     path('', views.index, name='index'),
@@ -72,6 +73,8 @@ urlpatterns = [
     path('targets/<int:id>/edit_sed_points/', views_spectrum.edit_sed_points, name='edit_sed_points'),
     path('targets/<int:id>/references/', views_references.target_references, name='target_references'),
     path('targets/<int:id>/catalogues/', views_references.target_catalogues, name='target_catalogues'),
+    path('targets/<int:id>/upload/', views_uploads.upload_data, name='upload_data'),
+    path('targets/<int:id>/edit_uploads/', views_uploads.edit_uploads, name='edit_uploads'),
     path('targets/<int:id>/files/', views.target_files, {'path': ''}, name='target_files'),
     path('targets/<int:id>/files/<path:path>', views.target_files, name='target_files'),
     path('targets/<int:id>/delete/<path:path>', views.target_file_delete, name='target_file_delete'),

@@ -168,6 +168,16 @@ User polls task status ← AJAX updates ← Task writes logs/files → Database 
 - The grids are HDF5 cubes in the directory `SEDFIT_GRIDS` names, one file per
   grid, built by the `sedgrid` management command
 
+**Uploaded data** (`views_uploads.py`, `processing/uploads.py`):
+- Light curves, spectra and SED points the user uploads, up to 10 MB a file,
+  kept as they came in `targets/{id}/uploads/` with a `manifest.json` of what
+  each is said to be; the target cleanup keeps them
+- The `uploads` step reads them - kind, columns, time system and units
+  detected, overridable per file in the section's panel - and writes them as
+  the sources write theirs, so both viewers show them with no code of their own
+- `/targets/{id}/upload/` and `/targets/{id}/edit_uploads/` take the files and
+  the changes, and start the step again
+
 **Standalone utility pages**, tied to no target:
 - `/cutouts/` (`views_cutouts.py`) - image cutouts by position
 - `/passbands/` (`views_passbands.py`) - the photometric conversions the

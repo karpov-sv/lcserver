@@ -102,6 +102,16 @@ def target_gaia(config, basepath='.', verbose=None, show=False):
   runs only from its own button (or `test_target -s <source>`). For a source
   too slow or too costly to someone else to run for every target - ATLAS,
   whose requests go on a queue shared by all its users, is the one so far.
+- **`lc_bands`** may be a function instead of a list: it is given the table
+  read from `votable_file` and returns the `band()` entries, for a source whose
+  bands are known only from what it wrote. Such bands never join the combined
+  light curve. `spectrum_labels` may likewise be a function of the target
+  folder returning its dict. The uploads (`processing/uploads.py`) use both, as
+  their series and spectra are named by the user.
+- **`panel_template`** (str): A template drawn in the source's panel below its
+  form, whether or not the step has run - for a source that is given its data
+  rather than fetching it. The uploads draw their upload form and file list
+  there.
 
 ### Form Fields
 

@@ -254,6 +254,8 @@ def load_spectrum_data(basepath, calibrated=None):
                     # one that has a spectrum per observation lets the
                     # filename speak, that being what tells them apart
                     named = survey_config.get('spectrum_labels') or {}
+                    if callable(named):
+                        named = named(basepath)
                     label += ' ' + named.get(rest.strip('_'),
                                              rest.strip('_').replace('_', ' '))
 

@@ -153,7 +153,12 @@ def survey_source(
     votable_file=None,
     lc_bands=None,        # List of band() entries - what the viewer displays,
                           # and which of them the combined g-band curve is
-                          # built from, through band(combined=True)
+                          # built from, through band(combined=True). Or a
+                          # function of the table read from votable_file,
+                          # returning that list, for a source whose bands are
+                          # only known once it has written them - the uploads,
+                          # one per file and band. Such bands are never
+                          # combined.
     lc_mag_column=None,   # Fallback single column, for a source with no bands
     lc_err_column=None,
     lc_filter_column=None,
@@ -208,7 +213,8 @@ def survey_source(
     # part of the filename the glob stood for, so gaia_xp.txt under
     # 'gaia_*.txt' is looked up as 'xp'. Anything not named here keeps that
     # part of the filename, which is what a source with one spectrum per
-    # observation wants.
+    # observation wants. May also be a function of the target folder, giving
+    # that dict, where the names are the user's rather than the source's.
     spectrum_labels=None,
     spectrum_color=None,             # a source with one spectrum
     spectrum_palette=None,           # a source with several, told apart by shade
@@ -249,6 +255,14 @@ def survey_source(
     color_mag_file=None,        # Color-magnitude diagram filename
     main_plot=None,             # Main lightcurve plot (auto-detected if None)
     additional_plots=None,      # Additional plots to display (list or pattern)
+    # A template drawn in the source's panel below its form, whether or not
+    # the step has run - for a source given its data rather than fetching it,
+    # which needs somewhere to be given it
+    panel_template=None,
+    # Drawn after every group rather than in its kind's, for a section that is
+    # not one more archive among the rest - the user's own uploads, which read
+    # as an archive's output only to be mistaken for one
+    section_last=False,
 ):
     """
     Decorator to register a survey data source.
@@ -404,6 +418,8 @@ def survey_source(
             'color_mag_file': color_mag_file,
             'main_plot': main_plot or f'{source_id}_lc.png',  # Auto-detect main plot
             'additional_plots': additional_plots or [],
+            'panel_template': panel_template,
+            'section_last': section_last,
         }
 
         # Return function unchanged
@@ -471,14 +487,22 @@ def get_survey_groups(skip=('info',)):
     """
     groups = []
 
+    shown = [(k, v) for k, v in get_all_survey_sources().items()
+             if v.get('processing_function') is not None and k not in skip]
+
     for kind, label in KIND_LABELS.items():
-        sources = [(k, v) for k, v in get_all_survey_sources().items()
-                   if v['kind'] == kind
-                   and v.get('processing_function') is not None
-                   and k not in skip]
+        sources = [(k, v) for k, v in shown
+                   if v['kind'] == kind and not v.get('section_last')]
 
         if sources:
             groups.append({'kind': kind, 'label': label, 'sources': sources})
+
+    # The sections asked to come last, each a group of its own so that the
+    # contents list rules a line above it, and badged with its own kind
+    for k, v in shown:
+        if v.get('section_last'):
+            groups.append({'kind': k, 'label': KIND_LABELS.get(v['kind'], ''),
+                           'sources': [(k, v)]})
 
     return groups
 
@@ -666,7 +690,9 @@ def get_combined_series(short=False):
         if not config.get('votable_file'):
             continue
 
-        bands = [b for b in (config.get('lc_bands') or []) if b.get('combined')]
+        bands = config.get('lc_bands') or []
+        # Bands read off the source's own file are never on the common scale
+        bands = [b for b in bands if b.get('combined')] if not callable(bands) else []
         if not bands:
             continue
 
@@ -801,14 +827,18 @@ def get_all_output_files(cache=False):
     return all_files
 
 
-def get_source_bands(config):
+def get_source_bands(config, table=None):
     """Bands a source publishes, for display.
 
     Sources that have not declared any fall back to the single column the
     combined light curve is built from, which reproduces the earlier
-    behaviour of showing one series per source.
+    behaviour of showing one series per source. A source whose bands depend
+    on what it wrote is asked with the table it wrote; without one it has
+    none.
     """
     bands = config.get('lc_bands')
+    if callable(bands):
+        return bands(table) if table is not None else []
     if bands:
         return bands
 

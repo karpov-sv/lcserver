@@ -86,11 +86,25 @@ _DERIVED = {'g': ('PS1_g', False), 'r': ('PS1_r', False),
             'V': (_JOHNSON['V'], False), 'R': (_JOHNSON['R'], False)}
 
 
+# Uploaded light curves name their series after the file and the band, the
+# band last, in whatever words the file used. Taken as the bands AAVSO and the
+# common photometric systems call so, and as approximate throughout - nothing
+# says which realisation of V the uploader's filter was.
+UPLOAD_PASSBANDS = ({b: (_JOHNSON[b], True) for b in _JOHNSON}
+                    | {b: (f'SDSS_{b}', True) for b in 'ugriz'}
+                    | {f'S{b.upper()}': (f'SDSS_{b}', True) for b in 'griz'}
+                    | {b: (f'2MASS_{b}', True) for b in ('J', 'H', 'Ks')}
+                    | {'K': ('2MASS_Ks', True)}
+                    | {b: (f'Gaia_{b}', True) for b in ('G', 'BP', 'RP')})
+
+
 def lc_passband(source_id, label, kind=None):
     """The passband a series' magnitudes are on, as (curve, approximate), or None."""
     band = LC_PASSBANDS.get(source_id, {}).get(label)
     if band is None and kind == 'derived' and label:
         band = _DERIVED.get(label.split()[0])
+    if band is None and source_id == 'uploads' and label:
+        band = UPLOAD_PASSBANDS.get(label.split()[-1])
     return band
 
 
