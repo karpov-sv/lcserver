@@ -1,4 +1,7 @@
 from django.http import HttpResponse, FileResponse, HttpResponseRedirect, JsonResponse, Http404
+from django.http import HttpResponseNotModified
+from django.utils.http import http_date
+from django.views.static import was_modified_since
 from django.template.response import TemplateResponse
 from django.views.decorators.cache import cache_page
 from django.views.decorators.vary import vary_on_cookie
@@ -14,6 +17,9 @@ import os, io, glob, shutil, time, re
 
 import mimetypes
 import magic
+
+# register .vot as VOTable mime type so that it might be handled by compression filter
+mimetypes.add_type('application/x-votable+xml', '.vot')
 
 import numpy as np
 from astropy.table import Table
@@ -288,8 +294,25 @@ def download(request, path, attachment=True, base=settings.TARGETS_PATH, prefix=
         if prefix and not filename.startswith(prefix + '_'):
             filename = prefix + '_' + filename
 
-        return FileResponse(open(os.path.abspath(fullpath), 'rb'),
-                            as_attachment=attachment, filename=filename)
+        stat = os.stat(fullpath)
+
+        # Return 304 if the page is not modified
+        if not was_modified_since(request.META.get('HTTP_IF_MODIFIED_SINCE'),
+                                  stat.st_mtime):
+            response = HttpResponseNotModified()
+        else:
+            response = FileResponse(open(os.path.abspath(fullpath), 'rb'),
+                                    as_attachment=attachment, filename=filename)
+
+        response.headers['Last-Modified'] = http_date(stat.st_mtime)
+
+        # Make the urls with explicit timestamps cacheable
+        if request.GET.get('timestamp'):
+            response.headers['Cache-Control'] = 'private, max-age=604800'
+        else:
+            response.headers['Cache-Control'] = 'private, no-cache'
+
+        return response
     else:
         return HttpResponse("No such file", status=404)
 
