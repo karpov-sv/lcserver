@@ -90,6 +90,8 @@ CUTOUT_SURVEYS = OrderedDict([
     ('panstarrs', {'name': 'PanSTARRS', 'group': 'optical', 'hips': 'CDS/P/PanSTARRS/DR1/color-i-r-g', 'default': True}),
     ('ps1', {'name': 'PanSTARRS (STScI)', 'group': 'optical'}),
 
+    ('ls10', {'name': 'DESI Legacy Surveys DR10', 'group': 'optical', 'hips': 'CDS/P/DESI-Legacy-Surveys/DR10/color', 'default': True}),
+
     ('ztf', {'name': 'ZTF DR7', 'group': 'optical', 'hips': 'CDS/P/ZTF/DR7/color', 'default': False}),
 
     ('skymapper', {'name': 'SkyMapper DR4', 'group': 'optical', 'hips': 'CDS/P/Skymapper/DR4/color', 'default': True}),
