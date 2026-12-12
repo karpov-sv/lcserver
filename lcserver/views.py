@@ -34,6 +34,7 @@ from . import models
 from . import celery
 from . import celery_tasks
 from . import surveys
+from .processing.uploads import read_upload, quick_look
 
 def index(request):
     context = {}
@@ -83,6 +84,31 @@ def make_breadcrumb(path, base="Files"):
     return [{'path': '.', 'name': base}] + parts
 
 
+# Text files that are likely tables, and are shown as ones where they read
+TEXT_TABLE_SUFFIXES = ('.csv', '.tsv', '.dat', '.txt', '.ecsv', '.tbl', '.phot')
+
+
+def fits_hdu_info(hdu):
+    """What the file viewer shows of one HDU: its header, and for a table its
+    first rows."""
+    info = {'name': hdu.name, 'kind': type(hdu).__name__,
+            'header': hdu.header,
+            'cards': len(hdu.header)}
+
+    if hdu.data is not None:
+        info['shape'] = ' x '.join(str(_) for _ in hdu.data.shape)
+        if isinstance(hdu, (fits.BinTableHDU, fits.TableHDU)):
+            info['rows'] = len(hdu.data)
+            try:
+                info['table'] = Table(hdu.data[:20])
+            except Exception:
+                pass
+        else:
+            info['dtype'] = hdu.data.dtype
+
+    return info
+
+
 def list_files(request, path='', base=settings.TARGETS_PATH):
     """Browse files in a directory with support for viewing different file types"""
     context = {}
@@ -111,6 +137,21 @@ def list_files(request, path='', base=settings.TARGETS_PATH):
             except:
                 pass
 
+        # Tables as text, read as an upload of them would be: a header in a
+        # comment line, comments at the ends of the rows
+        elif path.lower().endswith(TEXT_TABLE_SUFFIXES) and 'text' in context['mime']:
+            with open(fullpath, 'r', errors='replace') as f:
+                context['contents'] = f.read()
+            context['mode'] = 'text'
+
+            try:
+                table, _ = read_upload(fullpath)
+                if len(table.colnames) > 1:
+                    context['table'] = table
+                    context['mode'] = 'table'
+            except Exception:
+                pass
+
         # NumPy data
         elif context['mime'] == 'application/x-numpy-data':
             try:
@@ -128,8 +169,8 @@ def list_files(request, path='', base=settings.TARGETS_PATH):
             context['mode'] = 'fits'
 
             try:
-                hdus = fits.open(fullpath)
-                context['fitsfile'] = hdus
+                with fits.open(fullpath) as hdus:
+                    context['hdus'] = [fits_hdu_info(hdu) for hdu in hdus]
             except:
                 import traceback
                 traceback.print_exc()
@@ -165,6 +206,13 @@ def list_files(request, path='', base=settings.TARGETS_PATH):
         # Image files
         elif 'image' in context['mime']:
             context['mode'] = 'image'
+
+        # A light curve, a spectrum or SED points, drawn
+        if context['mode'] in ('table', 'fits'):
+            try:
+                context['quick_look'] = quick_look(fullpath)
+            except Exception:
+                pass
 
         return TemplateResponse(request, 'files.html', context=context)
 

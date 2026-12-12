@@ -384,3 +384,37 @@ input[type="number"].number-plain::-webkit-inner-spin-button {
 input[type="number"].number-plain {
     appearance: textfield;
 }
+
+/* The file viewer: tables and text in boxes of their own, scrolled inside */
+.file-table {
+    max-height: 70vh;
+    overflow: auto;
+}
+
+.file-table table {
+    margin-bottom: 0;
+}
+
+.file-table thead th {
+    position: sticky;
+    top: 0;
+    background: var(--bs-tertiary-bg);
+}
+
+.file-text {
+    max-height: 70vh;
+    overflow: auto;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.8rem;
+}
+
+.fits-header-filter {
+    margin-top: 0.5rem;
+}
+
+.fits-header {
+    max-height: 400px;
+    border: 1px solid var(--bs-border-color);
+    border-radius: var(--bs-border-radius);
+    background: var(--bs-tertiary-bg);
+}

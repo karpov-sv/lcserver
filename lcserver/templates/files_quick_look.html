@@ -1,0 +1,45 @@
+{% if quick_look %}
+  {# A light curve, a spectrum or SED points, drawn as the uploads step reads them #}
+  <div class="card mb-3">
+    <div class="card-header">
+      <strong>{{ quick_look.kind }}</strong>
+      <span class="text-muted ms-2">{{ quick_look.notes|join:"; " }}</span>
+    </div>
+    <div class="card-body p-1">
+      <div id="quick-look" style="height: 450px;"></div>
+    </div>
+  </div>
+
+  {{ quick_look|json_script:"quick-look-data" }}
+  <script src="https://cdn.plot.ly/plotly-3.7.0.min.js" charset="utf-8"></script>
+  <script>
+    (function() {
+      const look = JSON.parse(document.getElementById('quick-look-data').textContent);
+      const traces = look.series.map(s => ({
+        type: 'scattergl', mode: look.mode, name: s.name, x: s.x, y: s.y,
+        marker: {size: 4}, line: {width: 1},
+        error_y: s.err && look.mode == 'markers' ? {type: 'data', array: s.err, visible: true, thickness: 1, width: 0} : undefined,
+        error_x: s.xerr ? {type: 'data', array: s.xerr, visible: true, thickness: 1, width: 0} : undefined,
+      }));
+      // A spectrum's range from the bulk of it, not from a stray spike at an end
+      let yrange;
+      if (look.mode == 'lines') {
+        const y = look.series.flatMap(s => s.y).filter(v => v !== null).sort((a, b) => a - b);
+        if (y.length > 100) {
+          const lo = y[Math.floor(0.005 * y.length)], hi = y[Math.ceil(0.995 * y.length) - 1];
+          const pad = 0.1 * (hi - lo);
+          yrange = [lo - pad, hi + pad];
+        }
+      }
+
+      Plotly.newPlot('quick-look', traces, {
+        margin: {l: 70, r: 20, t: 10, b: 50},
+        xaxis: {title: {text: look.xlabel}, type: look.log ? 'log' : 'linear'},
+        yaxis: {title: {text: look.ylabel}, type: look.log ? 'log' : 'linear',
+                autorange: yrange ? false : (look.reversed ? 'reversed' : true), range: yrange},
+        showlegend: look.series.length > 1,
+        legend: {orientation: 'h', y: 1.02, yanchor: 'bottom'},
+      }, {responsive: true, displaylogo: false});
+    })();
+  </script>
+{% endif %}

@@ -1,6 +1,7 @@
 from django import template
 from django.template.defaultfilters import stringfilter
 from django.template.defaultfilters import stringfilter
+from django.utils.html import escape
 from django.utils.safestring import mark_safe
 
 import datetime
@@ -120,6 +121,11 @@ def sort(items):
 
 from astropy.table import Table
 
+# Columns shown with five decimals: coordinates in degrees, and times as JD or
+# MJD - whether named mjd, hjd, bjd_tdb, jd_2450000, btjd or just time
+PRECISE_NAMES = re.compile(r'^((ra|dec?)(j2000|_?deg|_icrs)?'
+                           r'|[bhr]?m?jd(_\w+)?|bt?jd|bkjd|time|epoch|date_?obs)$')
+
 @register.filter
 def show_table(table, maxrows=100):
     contents = ""
@@ -133,10 +139,22 @@ def show_table(table, maxrows=100):
 
         for col in table.itercols():
             if col.info.dtype.kind == 'f':
-                if col.name in ['ra', 'dec', 'RAJ2000', 'DEJ2000', 'mjd']:
+                name = re.sub(r'\W+', '_', col.name.lower()).strip('_')
+                values = np.abs(np.asarray(col, dtype=float))
+                values = values[np.isfinite(values)]
+                largest = np.max(values) if len(values) else 0
+
+                if PRECISE_NAMES.match(name):
                     col.info.format = '.5f'
-                elif col.name in ['x', 'y']:
+                elif name in ['x', 'y']:
                     col.info.format = '.2f'
+                elif 1e3 <= largest < 1e12:
+                    # Neither 1.235e+04 nor four figures of it, but all its
+                    # digits, and decimals while the number is short enough
+                    if np.all(values == np.round(values)):
+                        col.info.format = '.0f'
+                    else:
+                        col.info.format = f'.{max(1, 6 - int(np.log10(largest)))}f'
                 else:
                     col.info.format = '.4g'
             elif col.name in ['flags']:
@@ -151,6 +169,35 @@ def show_table(table, maxrows=100):
         import traceback
         traceback.print_exc()
         pass
+
+    return mark_safe(contents)
+
+
+@register.filter
+def header_to_string(header):
+    """A FITS header as HTML: keywords, values and comments told apart by
+    colour, and each card a line of its own that fits_header_filter.js may
+    hide."""
+    lines = []
+
+    for card in header.cards:
+        cstr = escape(str(card).rstrip())
+
+        if m := re.match(r'^(HISTORY|COMMENT|END)\b(.*)$', cstr):
+            lines.append(f"<span class='text-secondary'>{m[1]}</span>"
+                         f"<span class='text-info'>{m[2]}</span>")
+        elif m := re.match(r'^([^=]+)=(\s*(&#x27;.*?&#x27;|\S+)\s*)(/.*)?$', cstr):
+            lines.append(f"<span class='text-primary'>{m[1]}</span>"
+                         f"<span class='text-secondary'>=</span>"
+                         f"<span class='text-body-emphasis'>{m[2]}</span>"
+                         f"<span class='text-info'>{m[4] or ''}</span>")
+        elif cstr:
+            lines.append(cstr)
+
+    # The line break inside each line's span, so that hiding a line hides it too
+    contents = "".join(f"<span class='fits-header-line'>{line}"
+                       f"{'' if i == len(lines) - 1 else chr(10)}</span>"
+                       for i, line in enumerate(lines))
 
     return mark_safe(contents)
 

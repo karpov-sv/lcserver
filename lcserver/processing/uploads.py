@@ -547,6 +547,9 @@ def _time_column(table, header):
             return values + 2454833.0 - 2400000.5, f"'{name}', as BJD - 2454833"
         if median > 2.3e6:
             return values - 2400000.5, f"'{name}', as JD"
+        if key in MJD_NAMES:
+            # Named so, whatever its size: DASCH's plates reach back to MJD 11000
+            return values, f"'{name}', as MJD"
         if 3e4 < median < 1e5:
             if key in JD_NAMES:
                 # A JD named as one but too small to be whole: JD - 2400000
@@ -628,6 +631,16 @@ def _band_name(value):
     return AAVSO_BAND_NAMES.get(value, value)
 
 
+def _is_flag(column):
+    """Whether a column is of yes and no, rather than of values - ASAS-SN's
+    'limit' is the limiting magnitude of each point, not a mark of one."""
+    values = np.asarray(column)
+    if values.dtype.kind in 'iuf':
+        values = values[np.isfinite(values.astype(float))]
+        return bool(np.all(np.isin(values, (0, 1))))
+    return True
+
+
 def _truthy(column):
     values = np.asarray(column)
     if values.dtype.kind == 'b':
@@ -707,7 +720,7 @@ def read_lightcurve(table, header, entry, log):
             err = 1.0857 * ferr / flux
 
     column = _find(table, LIMIT_NAMES)
-    if column:
+    if column and _is_flag(table[column]):
         limits = limits | _truthy(table[column])
 
     if np.any(limits & good):
@@ -819,12 +832,8 @@ def _flux_scale(column, wavelength):
     return np.broadcast_to(factor, np.shape(wavelength)), unit
 
 
-def read_spectrum(table, header, entry, log):
-    """A spectrum, as a table of wavelength, flux and its error, and whether it
-    is flux calibrated."""
-    table = _name_headerless(table, 'spectrum')
-    notes = []
-
+def _spectrum_columns(table):
+    """The columns of wavelength, of its log10 and of flux, those named so."""
     wavecol = _find(table, WAVE_NAMES)
     loglam = _find(table, ('loglam', 'log_lambda', 'log_wave'))
     fluxcol = _find(table, SPEC_FLUX_NAMES, exclude=(wavecol, loglam))
@@ -837,6 +846,17 @@ def read_spectrum(table, header, entry, log):
         fluxcol = next((name for name in table.colnames
                         if 'flux' in _norm(name) and 'err' not in _norm(name)
                         and _is_numeric(table, name)), None)
+
+    return wavecol, loglam, fluxcol
+
+
+def read_spectrum(table, header, entry, log):
+    """A spectrum, as a table of wavelength, flux and its error, and whether it
+    is flux calibrated."""
+    table = _name_headerless(table, 'spectrum')
+    notes = []
+
+    wavecol, loglam, fluxcol = _spectrum_columns(table)
 
     if (wavecol is None and loglam is None) or fluxcol is None:
         numeric = [name for name in table.colnames if _is_numeric(table, name)]
@@ -972,6 +992,70 @@ def read_photometry(table, header, entry, log):
     out.sort('wavelength')
 
     return out, notes
+
+
+# ------------------------------------------ a look at a file, for the viewer
+
+def _listed(values):
+    return [float(_) if np.isfinite(_) else None for _ in np.asarray(values, dtype=float)]
+
+
+def quick_look(path):
+    """What a file holds, read as an upload of it would be and laid out for a
+    plot: a light curve, a spectrum or SED points. None for any other table,
+    and for a FITS image that is a picture rather than a spectrum."""
+    if path.lower().endswith(FITS_SUFFIXES):
+        with fits.open(path, memmap=False) as hdul:
+            hdu = next((_ for _ in hdul if _.data is not None), None)
+            if hdu is None:
+                return None
+            if hdu.is_image and min(np.squeeze(hdu.data).shape or (0,)) > 4:
+                return None
+
+    table, header = read_upload(path)
+    kind = detect_type(table, header)
+    entry = {'label': '', 'band': '', 'flux': 'auto', 'wave_unit': 'auto'}
+    quiet = lambda *args, **kwargs: None
+
+    if kind == 'lightcurve':
+        if _find(table, WAVE_NAMES):
+            # Spectra taken at many times, one under another
+            return None
+
+        lc, notes = read_lightcurve(table, header, entry, quiet)
+        if not len(lc):
+            return None
+
+        series = [{'name': band or 'no band',
+                   'x': _listed(lc['mjd'][lc['filter'] == band]),
+                   'y': _listed(lc['mag'][lc['filter'] == band]),
+                   'err': _listed(lc['magerr'][lc['filter'] == band])}
+                  for band in dict.fromkeys(lc['filter'])]
+        return {'kind': 'Light curve', 'xlabel': 'MJD', 'ylabel': 'Magnitude',
+                'reversed': True, 'mode': 'markers', 'series': series, 'notes': notes}
+
+    if kind == 'spectrum':
+        if not _headerless(table):
+            wavecol, loglam, fluxcol = _spectrum_columns(table)
+            if (wavecol is None and loglam is None) or fluxcol is None:
+                return None
+
+        spectrum, calibrated, notes = read_spectrum(table, header, entry, quiet)
+        series = [{'name': 'Flux', 'x': _listed(spectrum['wavelength']),
+                   'y': _listed(spectrum['flux']),
+                   'err': (_listed(spectrum['flux_error'])
+                           if 'flux_error' in spectrum.colnames else None)}]
+        return {'kind': 'Spectrum', 'xlabel': 'Wavelength, \u00c5',
+                'ylabel': 'Flux, erg/s/cm\u00b2/\u00c5' if calibrated else 'Normalised flux',
+                'reversed': False, 'mode': 'lines', 'series': series, 'notes': notes}
+
+    points, notes = read_photometry(table, header, entry, quiet)
+    series = [{'name': 'Flux', 'x': _listed(points['wavelength']),
+               'y': _listed(points['flux']), 'err': _listed(points['flux_error']),
+               'xerr': _listed(points['bandwidth'] / 2)}]
+    return {'kind': 'SED points', 'xlabel': 'Wavelength, \u00c5',
+            'ylabel': 'Flux, erg/s/cm\u00b2/\u00c5', 'reversed': False, 'log': True,
+            'mode': 'markers', 'series': series, 'notes': notes}
 
 
 # ------------------------------------------------------------------- the step

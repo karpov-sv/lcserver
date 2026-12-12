@@ -3,6 +3,7 @@
 
 {% load filters %}
 {% load humanize %}
+{% load static %}
 
 {% block ptitle %}{% if path %}{{ path }}{% else %}Files{% endif %} : LCServer{% endblock %}
 
@@ -153,34 +154,44 @@
         <div class="card-header">
           <strong>File Contents</strong>
         </div>
-        <div class="card-body">
-          <pre class="mb-0"><code>{{ contents }}</code></pre>
+        <div class="card-body p-0">
+          <pre class="file-text mb-0"><code>{{ contents }}</code></pre>
         </div>
       </div>
 
     {% elif mode == 'table' %}
       <!-- Display table -->
 
-      <h3>
-        Tabular data with {{ table|length }} row(s)
-      </h3>
+      {% include 'files_quick_look.html' %}
 
-      {% if table|length > 100 and not request.GET.all %}
-        <p class="text-muted">
-          First 100 rows are shown below
-          (<a href="?all=1">show all</a>)
-        </p>
-      {% endif %}
-
-      <!-- <div class="overflow-auto mb-2"> -->
-      <pre style="white-space: pre-wrap;">
-        {% if request.GET.all %}
-          {{ table|show_table:0 }}
-        {% else %}
-          {{ table|show_table:100 }}
-        {% endif %}
-      </pre>
-      <!-- </div> -->
+      <div class="card mb-3">
+        <div class="card-header d-flex align-items-center">
+          <strong>Table: {{ table|length }} row{{ table|length|pluralize }}, {{ table.colnames|length }} column{{ table.colnames|length|pluralize }}</strong>
+          {% if table|length > 100 and not request.GET.all %}
+            <span class="text-muted ms-3">first 100 shown (<a href="?all=1">show all</a>)</span>
+          {% endif %}
+          {% if contents %}
+            <ul class="nav nav-pills ms-auto" role="tablist">
+              <li class="nav-item"><button class="nav-link py-0 active" data-bs-toggle="pill" data-bs-target="#tab-table" type="button">Table</button></li>
+              <li class="nav-item"><button class="nav-link py-0" data-bs-toggle="pill" data-bs-target="#tab-text" type="button">Text</button></li>
+            </ul>
+          {% endif %}
+        </div>
+        <div class="card-body p-0 tab-content">
+          <div class="tab-pane show active file-table" id="tab-table">
+            {% if request.GET.all %}
+              {{ table|show_table:0 }}
+            {% else %}
+              {{ table|show_table:100 }}
+            {% endif %}
+          </div>
+          {% if contents %}
+            <div class="tab-pane" id="tab-text">
+              <pre class="file-text mb-0"><code>{{ contents }}</code></pre>
+            </div>
+          {% endif %}
+        </div>
+      </div>
 
     {% elif mode == 'image' %}
       <!-- Display image inline -->
@@ -196,48 +207,51 @@
     {% elif mode == 'fits' %}
       <!-- Display FITS inline -->
 
-      <div class="mb-4">
-        <h3>FITS File</h3>
+      {% if hdus %}
+        {% include 'files_quick_look.html' %}
+        <script src="{% static 'fits_header_filter.js' %}"></script>
 
-        {% if fitsfile %}
+        {% for hdu in hdus %}
           <div class="card mb-3">
             <div class="card-header">
-              <strong>HDU List</strong>
+              <strong>HDU {{ forloop.counter0 }}{% if hdu.name %}: {{ hdu.name }}{% endif %}</strong>
+              <span class="text-muted ms-2">
+                {{ hdu.kind }}
+                {% if hdu.shape %}
+                  &middot; {% if hdu.rows is not None %}{{ hdu.rows }} row{{ hdu.rows|pluralize }}{% else %}{{ hdu.shape }}, {{ hdu.dtype }}{% endif %}
+                {% else %}
+                  &middot; no data
+                {% endif %}
+              </span>
             </div>
             <div class="card-body">
-              <p>{{ fitsfile|length }} HDU{% if fitsfile|length != 1 %}s{% endif %}</p>
-
-              {% for hdu in fitsfile %}
-                <div class="mb-3">
-                  <h5>HDU {{ forloop.counter0 }}: {{ hdu.name }}</h5>
-                  {% if hdu.header %}
-                    <p><strong>Header:</strong></p>
-                    <pre class="small" style="max-height: 300px; overflow-y: auto;"><code>{{ hdu.header|pprint }}</code></pre>
-                  {% endif %}
-                  {% if hdu.data is not None %}
-                    <p><strong>Data shape:</strong> {{ hdu.data.shape }}</p>
-                    <p><strong>Data type:</strong> {{ hdu.data.dtype }}</p>
-                  {% endif %}
-                </div>
-              {% endfor %}
+              <details {% if forloop.first or hdus|length < 3 %}open{% endif %}>
+                <summary>Header, {{ hdu.cards }} card{{ hdu.cards|pluralize }}</summary>
+                <pre class="file-text fits-header mt-2 mb-0">{{ hdu.header|header_to_string }}</pre>
+              </details>
+              {% if hdu.table %}
+                <details class="mt-3" open>
+                  <summary>Data{% if hdu.rows > 20 %}, first 20 of {{ hdu.rows }} rows{% endif %}</summary>
+                  <div class="file-table border rounded mt-2">{{ hdu.table|show_table:20 }}</div>
+                </details>
+              {% endif %}
             </div>
           </div>
+        {% endfor %}
 
-          <!-- Preview image if available -->
-          {% if is_target_browser %}
-            <div class="text-center mb-3">
-              <img src="{% url 'target_preview' id=target_id path=path %}"
-                   class="img-fluid img-thumbnail"
-                   alt="{{ path }}"
-                   style="max-height: 600px;"
-                   onerror="this.style.display='none'; this.nextElementSibling.style.display='block';" />
-              <div style="display:none;" class="alert alert-info">Preview not available for this FITS file</div>
-            </div>
-          {% endif %}
-        {% else %}
-          <p class="text-muted">Unable to read FITS file</p>
+        <!-- Preview image if available -->
+        {% if is_target_browser and not quick_look %}
+          <div class="text-center mb-3">
+            <img src="{% url 'target_preview' id=target_id path=path %}"
+                 class="img-fluid img-thumbnail"
+                 alt="{{ path }}"
+                 style="max-height: 600px;"
+                 onerror="this.style.display='none';" />
+          </div>
         {% endif %}
-      </div>
+      {% else %}
+        <p class="text-muted">Unable to read FITS file</p>
+      {% endif %}
 
     {% else %}
       <!-- Download link for other file types -->

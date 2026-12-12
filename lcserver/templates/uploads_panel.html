@@ -47,7 +47,7 @@
               {% for e in entries %}
                 <tr>
                   <td class="text-nowrap">
-                    <a href="{% url 'target_view' target.id 'uploads/'|add:e.file %}" title="Uploaded {{ e.uploaded }}">{{ e.name }}</a>
+                    <a href="{% url 'target_files' target.id 'uploads/'|add:e.file %}" title="Uploaded {{ e.uploaded }}">{{ e.name }}</a>
                     <span class="text-muted">{{ e.size|filesizeformat }}</span>
                   </td>
                   <td style="min-width: 10em">
