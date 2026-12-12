@@ -17,6 +17,7 @@ those lists are gathered once into an index kept beside the target
 directories, and the index is what a target is looked up in.
 """
 
+import io
 import os
 import re
 import json
@@ -54,7 +55,8 @@ OGLE_MAX_DEPTH = 3
 # have their parameters and positions in one file instead. Two collections have
 # neither and are not indexed: M54, whose light curves are named after the
 # cluster's own variable numbers rather than OGLE identifiers, and the
-# cataclysmic variables, published only as a tarball.
+# cataclysmic variables, published only as a tarball. Both are taken from SKVO
+# instead - see SKVO_COLLECTIONS.
 OGLE_INDEX_FILES = ('ident.dat', 'blap.dat')
 
 # Directories that are never a collection and never hold one
@@ -67,10 +69,12 @@ OGLE_SKIP_DIRS = {'fcharts', 'spectra', 'model', 'fig', 'images'}
 OGLE_PHOT_DIR = re.compile(r'^phot(?:_ogle[234])?$')
 OGLE_BAND_DIR = re.compile(r'^(?P<band>[IV])(?P<phase>_o[234])?$')
 
-# A position in a star list: sexagesimal, with colons or with spaces
+# A position in a star list: sexagesimal, with colons or with spaces - and
+# where with spaces, a single digit is padded with a space rather than a zero
+# in some lists ('-29  3 18.8' in the heartbeat stars')
 OGLE_COORDS = re.compile(
-    r'(?<![\d.])(\d{1,2})[: ](\d\d)[: ](\d\d\.\d+)\s+([+-])\s*(\d{1,2})[: ]'
-    r'(\d\d)[: ](\d\d(?:\.\d+)?)')
+    r'(?<![\d.])(\d{1,2})[: ] ?(\d{1,2})[: ] ?(\d{1,2}\.\d+)\s+([+-])\s*(\d{1,2})[: ] ?'
+    r'(\d{1,2})[: ] ?(\d{1,2}(?:\.\d+)?)')
 
 OGLE_INDEX_CACHE = 'ogle_ocvs_index.npz'
 
@@ -114,6 +118,16 @@ OGLE_PHASES = [
 ]
 
 OGLE_COLORS = {'I': '#8c564b', 'V': '#2ca02c'}
+
+# The collections the FTP site cannot serve star by star, taken from the copy
+# of the OGLE collections the Slovak Virtual Observatory keeps: the
+# cataclysmic variables, whose photometry is published only as a tarball, and
+# the variables of M54, whose files are named after the cluster's own numbers
+# rather than OGLE identifiers. The rest of that copy is an older release,
+# without the OGLE-III collections, and is not used.
+SKVO_TAP_SYNC = 'https://skvo.science.upjs.sk/tap/sync'
+SKVO_COLLECTIONS = ('OGLE-CV', 'OGLE-M54')
+SKVO_TIMEOUT = 120
 
 
 def _listing(url):
@@ -406,6 +420,63 @@ def _star(star, log):
     return vstack(parts) if parts else None
 
 
+def _skvo_query(query):
+    """An ADQL query of the SKVO TAP service, as a table."""
+    res = requests.post(SKVO_TAP_SYNC, timeout=SKVO_TIMEOUT,
+                        data={'REQUEST': 'doQuery', 'LANG': 'ADQL',
+                              'FORMAT': 'votable', 'QUERY': query})
+    res.raise_for_status()
+
+    return Table.read(io.BytesIO(res.content), format='votable')
+
+
+def _skvo_stars(ra, dec, sr, log):
+    """The light curves of the stars of SKVO_COLLECTIONS within the radius,
+    one table per star, nearest first."""
+    collections = ', '.join(f"'{_}'" for _ in SKVO_COLLECTIONS)
+
+    stars = _skvo_query(f"""
+        SELECT object_id, raj2000, dej2000, ssa_collection,
+               DISTANCE(POINT('ICRS', raj2000, dej2000),
+                        POINT('ICRS', {ra:.6f}, {dec:.6f})) * 3600 AS sep
+        FROM ogle.objects_all
+        WHERE ssa_collection IN ({collections})
+          AND 1 = CONTAINS(POINT('ICRS', raj2000, dej2000),
+                           CIRCLE('ICRS', {ra:.6f}, {dec:.6f}, {sr/3600:.6f}))
+        ORDER BY sep""")
+
+    parts = []
+
+    for star in stars[:OGLE_MAX_STARS]:
+        oid = str(star['object_id'])
+        log(f"  {oid} in {star['ssa_collection']} at SKVO, "
+            f"{float(star['sep']):.2f} arcsec away")
+
+        lc = _skvo_query(f"""
+            SELECT obs_time, magnitude, mag_err, passband
+            FROM ogle.lightcurves WHERE object_id = '{oid}'""")
+
+        if not len(lc):
+            log(f"  {oid}: no light curve at SKVO")
+            continue
+
+        # Times as in the files the copy was made of, HJD - 2400000.5; the
+        # phase is told by the date, as for the files, the copy leaving it
+        # unset for most collections
+        mjd = np.asarray(lc['obs_time'], dtype=float)
+
+        parts.append(Table({
+            'mjd': mjd,
+            'mag': np.asarray(lc['magnitude'], dtype=float),
+            'magerr': np.asarray(lc['mag_err'], dtype=float),
+            'filter': np.asarray(lc['passband'], dtype=str),
+            'phase': _phase(mjd + OGLE_HJD_TO_MJD),
+            'id': np.full(len(lc), oid),
+        }))
+
+    return parts
+
+
 def _deduplicate(table):
     """The table without the frames it holds twice.
 
@@ -489,6 +560,8 @@ def _preference(star):
         ('OGLE', 'https://ogle.astrouw.edu.pl/'),
         ('OGLE Collection of Variable Stars',
          'https://ogledb.astrouw.edu.pl/~ogle/OCVS/'),
+        ('SKVO, for the cataclysmic variables and M54',
+         'https://skvo.science.upjs.sk/'),
     ],
     acknowledgement=(
         "OGLE asks that work using the Collection of Variable Stars cite the "
@@ -550,7 +623,17 @@ def target_ogle(config, basepath=None, verbose=True, show=False):
             index = _index(basepath, log, refresh=refresh_cache)
             stars = _find(index, ra, dec, sr)
 
-            if not stars:
+            # The collections the FTP site cannot serve. Asked for whatever
+            # the index found, as a star of M54 may be in another collection
+            # as well; and not allowed to fail the rest, being an extra.
+            try:
+                extra = _skvo_stars(ra, dec, sr, log)
+            except Exception as e:
+                extra = []
+                log(f"Could not ask SKVO for the OGLE cataclysmic variables "
+                    f"and M54 - {type(e).__name__}: {e}")
+
+            if not stars and not extra:
                 cache.save_empty()
                 log("Warning: No star of the OGLE Collection of Variable Stars "
                     "at this position. OGLE may well have observed it - only "
@@ -577,6 +660,16 @@ def target_ogle(config, basepath=None, verbose=True, show=False):
                     continue
 
                 log(f"  {star['id']}: " + ', '.join(
+                    f"{np.sum(lc['filter'] == b)} in {b}"
+                    for b in ('I', 'V') if np.any(lc['filter'] == b)))
+
+                lc['file'] = len(parts)
+                parts.append(lc)
+
+            # After the files, so that a frame they hold as well is kept as
+            # they have it
+            for lc in extra:
+                log(f"  {lc['id'][0]}: " + ', '.join(
                     f"{np.sum(lc['filter'] == b)} in {b}"
                     for b in ('I', 'V') if np.any(lc['filter'] == b)))
 
