@@ -75,6 +75,8 @@ LC_PASSBANDS = {
     'applause': {'RP': ('Gaia_RP', True)},
     'mmt9': {'V': (_JOHNSON['V'], True)},
     'fram': {b: (_JOHNSON[b], False) for b in 'BVRI'} | {'z': ('SDSS_z', True)},
+    'kolonica': {b: (_JOHNSON[b], False) for b in 'BVRI'}
+                | {b: (f'SDSS_{b}', False) for b in 'gri'},
     'wise': {f'W{k}': (f'WISE_RSR_W{k}', False) for k in range(1, 5)},
     'ps1': {b: (_PS1[b], False) for b in 'grizy'},
     'gaia': {b: (f'Gaia_{b}', False) for b in ('G', 'BP', 'RP')},

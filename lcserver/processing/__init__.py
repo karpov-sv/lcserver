@@ -14,6 +14,7 @@ The module is organized into separate files:
 - applause.py: APPLAUSE lightcurve acquisition
 - mmt9.py: Mini-MegaTORTORA lightcurve acquisition
 - fram.py: FRAM telescopes lightcurve acquisition
+- kolonica.py: Kolonica Observatory lightcurve acquisition
 - css.py: Catalina Sky Survey lightcurve acquisition
 - kws.py: Kamogata Wide-field Survey lightcurve acquisition
 - ptf.py: Palomar Transient Factory lightcurve acquisition
@@ -130,6 +131,7 @@ from .ztf import target_ztf, gaussian_smoothing
 from .asas import target_asas
 from .mmt9 import target_mmt9
 from .fram import target_fram
+from .kolonica import target_kolonica
 from .css import target_css
 from .kws import target_kws
 from .aavso import target_aavso
@@ -193,6 +195,7 @@ __all__ = [
     'target_applause',
     'target_mmt9',
     'target_fram',
+    'target_kolonica',
     'target_uploads',
     'target_combined',
 ]
